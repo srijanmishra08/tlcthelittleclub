@@ -11,7 +11,9 @@ const shared = globalThis as { tlcDb?: Promise<Db> };
 async function start(): Promise<Db> {
   const url = process.env.DATABASE_URL;
   if (!url) {
-    if (process.env.VERCEL) throw new Error('DATABASE_URL must be set in production.');
+    if (process.env.VERCEL) {
+      throw Object.assign(new Error('DATABASE_URL must be set on Vercel.'), { code: 'DATABASE_URL_MISSING' });
+    }
     mkdirSync('.data', { recursive: true });
   }
   const database = await openDb(url, '.data/pg');

@@ -10,6 +10,49 @@ export type Db = {
 
 const nested = () => { throw new Error('Nested transactions are not supported'); };
 
+const LOCAL_HOSTS = ['localhost', '127.0.0.1', '::1'];
+
+/** `code` is what gets logged: these messages never repeat the value that was wrong. */
+const configError = (code: string, message: string) => Object.assign(new Error(message), { code });
+
+function parseUrl(url: string) {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'postgres:' && u.protocol !== 'postgresql:') throw new Error();
+    return {
+      host: u.hostname.replace(/^\[|\]$/g, '') || 'localhost',
+      port: Number(u.port || 5432),
+      user: decodeURIComponent(u.username) || undefined,
+      password: decodeURIComponent(u.password) || undefined,
+      database: decodeURIComponent(u.pathname.slice(1)) || undefined,
+    };
+  } catch {
+    // The original error carries the whole string, password included, so it is not passed on.
+    throw configError('DATABASE_URL_INVALID',
+      'DATABASE_URL is not a postgresql:// connection string. Percent-encode special characters in the password.');
+  }
+}
+
+/**
+ * The parts of the URL are handed to `pg` one by one, never the string itself: `pg` would let
+ * `?sslmode=` and friends replace the TLS settings chosen here. Other query parameters are ignored.
+ */
+export function poolConfig(url: string, caCert = process.env.DATABASE_CA_CERT): pg.PoolConfig {
+  const server = parseUrl(url);
+  const ca = caCert?.replace(/\\n/g, '\n').trim();
+  if (ca && !ca.includes('-----BEGIN CERTIFICATE-----')) {
+    throw configError('DATABASE_CA_CERT_INVALID', 'DATABASE_CA_CERT must be the PEM text of the certificate.');
+  }
+  return {
+    ...server,
+    ssl: LOCAL_HOSTS.includes(server.host) ? false : { rejectUnauthorized: true, ...(ca && { ca }) },
+    // Serverless: every instance has its own pool, so keep it small and let go quickly.
+    max: 3,
+    idleTimeoutMillis: 10_000,
+    connectionTimeoutMillis: 10_000,
+  };
+}
+
 /**
  * With a connection string: real Postgres. Without: embedded Postgres (PGlite),
  * kept in `dataDir`, or in memory when that is omitted.
@@ -30,8 +73,13 @@ async function openEmbedded(dataDir?: string): Promise<Db> {
   };
 }
 
+// Must stay safe behind a transaction-mode pooler (Supabase, port 6543): no named prepared
+// statements, and nothing that is expected to outlive a transaction.
 async function openPostgres(url: string): Promise<Db> {
-  const pool = new pg.Pool({ connectionString: url, max: 5 });
+  const pool = new pg.Pool(poolConfig(url));
+  // Without a listener, a connection dropped while idle would take the process down.
+  pool.on('error', (error: Error & { code?: string }) =>
+    console.error('Idle database connection lost:', error.code ?? error.name));
   const run = (q: pg.Pool | pg.PoolClient) =>
     async <T>(sql: string, params?: unknown[]) => (await q.query(sql, params as any[])).rows as T[];
   const tx: Db['tx'] = async (fn) => {
@@ -49,9 +97,14 @@ async function openPostgres(url: string): Promise<Db> {
     }
   };
   // The advisory lock stops two cold starts creating the same tables at once.
-  await tx(async (db) => {
-    await db.query('select pg_advisory_xact_lock(727274)');
-    await db.query(SCHEMA);
-  });
+  try {
+    await tx(async (db) => {
+      await db.query('select pg_advisory_xact_lock(727274)');
+      await db.query(SCHEMA);
+    });
+  } catch (error) {
+    await pool.end(); // the caller retries with a new pool
+    throw error;
+  }
   return { query: run(pool), tx, close: () => pool.end() };
 }
