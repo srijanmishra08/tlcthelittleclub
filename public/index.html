@@ -278,7 +278,7 @@ header.top{position:fixed;z-index:var(--z-nav);top:max(14px,env(safe-area-inset-
 
 /* contact */
 .contact{background:var(--espresso)}
-.contact .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.95fr);gap:clamp(36px,7vw,110px);align-items:start}
+.contact .wrap{display:grid;grid-template-columns:minmax(0,1fr);gap:clamp(36px,7vw,110px);align-items:start}
 .contact h2{font-size:clamp(3rem,8vw,7.4rem);text-transform:uppercase;letter-spacing:-.03em;margin-bottom:28px;line-height:.9}
 .contact h2 em{text-transform:none}
 .reach{margin-top:clamp(30px,4vw,56px)}
@@ -348,7 +348,7 @@ footer .fine p+p{margin-top:8px;opacity:.75}
       <a href="#how">How it works</a>
       <a href="#safety">Safety</a>
       <a href="#packages">Packages</a>
-      <a class="btn sm" href="#contact">Book <span class="ar"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-arrow"/></svg></span></a>
+      <a class="btn sm" href="/book">Book <span class="ar"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-arrow"/></svg></span></a>
     </div>
     <button class="menu" id="menu" aria-expanded="false" aria-controls="links" aria-label="Menu"><i></i></button>
   </nav>
@@ -370,7 +370,7 @@ footer .fine p+p{margin-top:8px;opacity:.75}
       <h1 class="d rv" style="--d:1">Enjoy your time.<span class="l2">We’ll mind the <em>little ones.</em></span></h1>
       <p class="lede rv" style="--d:2">TLC lets parents enjoy cafés, restaurants, lounges and events while children get attentive, age-appropriate supervision and play, right nearby.</p>
       <div class="cta rv" style="--d:3">
-        <a class="btn" href="#contact" data-type="Parent booking">Book childcare <span class="ar"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-arrow"/></svg></span></a>
+        <a class="btn" href="/book">Book childcare <span class="ar"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-arrow"/></svg></span></a>
         <a class="link" href="#venues" data-type="Venue partnership">Partner with us <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-arrow"/></svg></a>
       </div>
       <ul class="facts rv" style="--d:4">
@@ -546,7 +546,7 @@ footer .fine p+p{margin-top:8px;opacity:.75}
           <h3>Peace of mind, <em>booked.</em></h3>
           <p>Share your child’s essential information and emergency contacts, agree to the booking terms, and complete check-in, check-out and consent. Service duration is defined by the agreed start and end time.</p>
         </div>
-        <a class="btn" href="#contact" data-type="Parent booking">Book childcare <span class="ar"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-arrow"/></svg></span></a>
+        <a class="btn" href="/book">Book childcare <span class="ar"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-arrow"/></svg></span></a>
       </article>
       <article class="p2 rv" style="--d:1">
         <div>
@@ -554,7 +554,7 @@ footer .fine p+p{margin-top:8px;opacity:.75}
           <h3>Add a family-friendly <em>edge.</em></h3>
           <p>Provide an agreed, suitable area and work with TLC on access, hours, venue rules and safety. Partnership terms, including any fees, are agreed separately.</p>
         </div>
-        <a class="btn" href="#contact" data-type="Venue partnership">Apply for the pilot <span class="ar"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-arrow"/></svg></span></a>
+        <a class="btn" href="#contact">Apply for the pilot <span class="ar"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-arrow"/></svg></span></a>
       </article>
     </div>
   </div>
@@ -566,7 +566,8 @@ footer .fine p+p{margin-top:8px;opacity:.75}
     <div>
       <p class="eyebrow rv">Get in touch</p>
       <h2 class="d rv" style="--d:1">Book or <em>partner</em> with TLC</h2>
-      <p class="lede rv" style="--d:2">Tell us the details and we’ll confirm availability, staff and fee.</p>
+      <p class="lede rv" style="--d:2">Book online, or message us to partner or ask a question.</p>
+      <p class="rv" style="--d:3;margin-top:22px"><a class="btn alt" href="/book">Book childcare <span class="ar"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-arrow"/></svg></span></a></p>
       <div class="reach rv" style="--d:3">
         <a href="https://wa.me/919630173001" target="_blank" rel="noopener"><span><small>WhatsApp</small>+91 96301 73001</span><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-arrow"/></svg></a>
         <a href="mailto:tlcthelittleclub@gmail.com"><span><small>Email</small>tlcthelittleclub@gmail.com</span><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-arrow"/></svg></a>
@@ -574,24 +575,6 @@ footer .fine p+p{margin-top:8px;opacity:.75}
       </div>
     </div>
 
-    <form id="f" class="rv" style="--d:2" novalidate>
-      <h3>Send us the details</h3>
-      <p class="sub">Fill what you know. It opens a ready-written message to us.</p>
-      <div class="field"><label for="n">Your name</label><input id="n" name="name" placeholder="e.g. Ananya Sahu" autocomplete="name" required aria-describedby="nerr"><p class="err" id="nerr" role="alert">Please add your name so we know who to reply to.</p></div>
-      <div class="field"><label for="t">I’m a</label><select id="t"><option>Parent booking</option><option>Venue partnership</option></select></div>
-      <div class="two">
-        <div class="field"><label for="d">Date &amp; time</label><input id="d" placeholder="Sat, 7–9 pm"></div>
-        <div class="field"><label for="k">Child’s age(s)</label><input id="k" placeholder="e.g. 3 and 6"></div>
-      </div>
-      <div class="field"><label for="v">Venue</label><input id="v" placeholder="Café, restaurant or event venue"></div>
-      <div class="field"><label for="pv">Message preview</label><textarea id="pv" readonly rows="5"></textarea></div>
-      <div class="acts">
-        <a class="btn alt" id="wa" target="_blank" rel="noopener" href="https://api.whatsapp.com/send?phone=919630173001">Continue on WhatsApp <span class="ar"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-arrow"/></svg></span></a>
-        <a class="btn ghost" id="em" href="mailto:tlcthelittleclub@gmail.com">Or send by email <span class="ar"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-arrow"/></svg></span></a>
-        <a class="btn ghost" id="cp" href="#">Copy message <span class="ar"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-arrow"/></svg></span></a>
-      </div>
-      <p class="hint" id="cpmsg" aria-live="polite">If the chat opens blank, tap Copy message and paste it into the chat with us.</p>
-    </form>
   </div>
 </section>
 
@@ -642,24 +625,6 @@ footer .fine p+p{margin-top:8px;opacity:.75}
   /* gentle hero parallax */
   var mini=document.getElementById('mini'),tk=false;
   if(!rm&&mini){window.addEventListener('scroll',function(){if(tk)return;tk=true;requestAnimationFrame(function(){var y=Math.min(window.scrollY,900);mini.style.transform='translate3d(0,'+(y*-.08)+'px,0)';tk=false})},{passive:true})}
-
-  /* CTA links preselect the enquiry type */
-  [].slice.call(document.querySelectorAll('a[data-type]')).forEach(function(a){a.addEventListener('click',function(){var s=document.getElementById('t');s.value=a.getAttribute('data-type');upd()})});
-
-  /* enquiry form */
-  var $=function(i){return document.getElementById(i)};
-  function upd(){var g=function(i){return $(i).value||'-'};
-    var m='Hi TLC! '+g('t')+'\nName: '+g('n')+'\nDate/time: '+g('d')+'\nVenue: '+g('v')+'\nChild age(s): '+g('k');
-    $('wa').href='https://api.whatsapp.com/send?phone=919630173001&text='+encodeURIComponent(m);$('pv').value=m;
-    $('em').href='mailto:tlcthelittleclub@gmail.com?subject='+encodeURIComponent('TLC enquiry – '+g('t'))+'&body='+encodeURIComponent(m);}
-  $('f').addEventListener('input',upd);$('f').addEventListener('change',upd);upd();
-  function needName(e){var n=$('n');if(n.value.trim())return true;e.preventDefault();n.setAttribute('aria-invalid','true');$('nerr').classList.add('show');n.focus();return false}
-  $('n').addEventListener('input',function(){this.removeAttribute('aria-invalid');$('nerr').classList.remove('show')});
-  $('wa').addEventListener('click',needName);$('em').addEventListener('click',needName);
-  $('cp').addEventListener('click',function(e){e.preventDefault();var t=$('pv'),ok=false;t.select();t.setSelectionRange(0,9999);
-    try{ok=document.execCommand('copy')}catch(x){}
-    if(!ok&&navigator.clipboard){navigator.clipboard.writeText(t.value);ok=true}
-    $('cpmsg').textContent=ok?'Copied. Paste it into WhatsApp.':'Select the text above and copy it.';});
 })();
 </script>
 </body>
