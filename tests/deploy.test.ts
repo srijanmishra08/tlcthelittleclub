@@ -36,3 +36,10 @@ test('health is 503 with no details, and logs only an error code', async () => {
   assert.ok(!logged.includes('s3cret') && !logged.includes('db.example.com'));
   log.mock.restore();
 });
+
+test('no lib code outside the adapters opens a transaction: the functions in lib/schema.ts do that', () => {
+  for (const file of ['auth.ts', 'bookings.ts', 'server.ts', 'health.ts', 'rules.ts']) {
+    const source = readFileSync(new URL(`../lib/${file}`, import.meta.url), 'utf8');
+    assert.ok(!/\.tx\(/.test(source), file);
+  }
+});

@@ -1,8 +1,8 @@
 import { mkdirSync } from 'node:fs';
 import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { openDb, type Db } from './db.ts';
-import { databaseUrl } from './env.ts';
+import { openDb, openSupabase, type Db } from './db.ts';
+import { databaseChoice } from './env.ts';
 import { ensureManager, userForToken, SESSION_DAYS, type Role, type User } from './auth.ts';
 import { UserError } from './errors.ts';
 import { platformIp } from './ip.ts';
@@ -10,15 +10,17 @@ import { platformIp } from './ip.ts';
 const COOKIE = 'tlc_session';
 const shared = globalThis as { tlcDb?: Promise<Db> };
 
+/** A connection string, else the Supabase URL and secret key, else (not on Vercel) the embedded database. */
+async function open(): Promise<Db> {
+  const choice = databaseChoice(process.env);
+  if (choice.kind === 'postgres') return openDb(choice.url);
+  if (choice.kind === 'supabase') return openSupabase(choice.url, choice.key);
+  mkdirSync('.data', { recursive: true });
+  return openDb(undefined, '.data/pg');
+}
+
 async function start(): Promise<Db> {
-  const url = databaseUrl(process.env);
-  if (!url) {
-    if (process.env.VERCEL) {
-      throw Object.assign(new Error('DATABASE_URL must be set on Vercel.'), { code: 'DATABASE_URL_MISSING' });
-    }
-    mkdirSync('.data', { recursive: true });
-  }
-  const database = await openDb(url, '.data/pg');
+  const database = await open();
   const { ADMIN_EMAIL, ADMIN_PASSWORD } = process.env;
   if (ADMIN_EMAIL && ADMIN_PASSWORD) await ensureManager(database, { email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
   return database;

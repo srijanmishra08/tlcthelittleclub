@@ -5,6 +5,7 @@ import { createUser } from '../lib/auth.ts';
 import * as b from '../lib/bookings.ts';
 import { TERMS, TERMS_VERSION } from '../lib/terms.ts';
 import type { BookingInput } from '../lib/rules.ts';
+import { UserError } from '../lib/errors.ts';
 
 const now = { day: '2026-11-30', min: 600 };
 const DAY = '2026-12-02'; // Wednesday
@@ -256,4 +257,23 @@ test('payment does not confirm a booking that is short of caregivers', async () 
   await b.acceptBooking(db, id, bina, manager);
   await b.markPaid(db, id, manager);
   assert.equal(await status(id), 'confirmed');
+});
+
+test('timestamps come back as ISO 8601 text, as they do through Supabase', async () => {
+  const { id } = await b.createBooking(db, input(), now);
+  const row = (await b.getBooking(db, id))!;
+  const [event] = await b.history(db, id);
+  for (const value of [row.created_at, row.consent_at, event.at]) {
+    assert.equal(typeof value, 'string');
+    assert.match(value, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?[+-]\d\d:\d\d$/);
+    assert.ok(Math.abs(new Date(value).getTime() - Date.now()) < 60_000);
+  }
+});
+
+test('a refusal raised in the database arrives as a UserError with only its message', async () => {
+  const { id } = await b.createBooking(db, input({ childAges: [3] }), now);
+  await b.acceptBooking(db, id, asha);
+  await assert.rejects(b.acceptBooking(db, id, bina, manager),
+    (e) => e instanceof UserError && e.message === 'This booking already has enough caregivers.');
+  await assert.rejects(db.query('select 1 / 0'), (e) => !(e instanceof UserError) && /division by zero/.test((e as Error).message));
 });

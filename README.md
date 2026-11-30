@@ -22,7 +22,7 @@ Needs Node 22.18 or newer.
     npm install
     npm run dev
 
-Without `DATABASE_URL` an embedded database is kept in `.data/`.
+Without `DATABASE_URL` or the Supabase variables an embedded database is kept in `.data/`.
 Tests: `npm test`. Types: `npm run typecheck`.
 
 ## Payment QR
@@ -34,40 +34,48 @@ Save it as `public/upi-qr.png`, then rebuild.
 `vercel.json` sets the framework to Next.js, so the Vercel project needs no preset.
 **Do not merge into `main` until the preview of this branch passes the checks in step 5.**
 
-### 1. Connection string
+The app reaches Supabase through its HTTP API with the project URL and the secret key, so no
+database password or certificate is needed. (A Postgres connection string still works: see the
+alternative at the end of this section.)
 
-Easiest: connect the Supabase project to the Vercel project with Supabase's Vercel integration
-(Supabase dashboard > Project Settings > Integrations > Vercel). It fills in `POSTGRES_URL`, which the
-app reads when `DATABASE_URL` is not set, so nobody copies the database password. You still add
-`DATABASE_CA_CERT`, `ADMIN_EMAIL` and `ADMIN_PASSWORD`. To set the string by hand instead:
+### 1. Create the tables
 
-In the Supabase dashboard click **Connect** and copy the **Transaction pooler** string:
+In the Supabase dashboard open **SQL Editor**, start a **New query**, paste the whole of
+[`supabase/setup.sql`](supabase/setup.sql) and click **Run**. It creates the tables and the functions
+the app calls, and records which version of the schema it is.
 
-    postgresql://postgres.<project-ref>:[YOUR-PASSWORD]@aws-0-<region>.pooler.supabase.com:6543/postgres
+Run it again whenever `supabase/setup.sql` changes in a new release (it is safe to run more than
+once). Until then that release answers `/api/health` with 503 and logs `SCHEMA_OUTDATED`.
+After changing `lib/schema.ts`, regenerate the file with `npm run setup-sql`; a test fails while
+it is out of date.
 
-Copy yours rather than typing this one; the host differs between projects. Replace `[YOUR-PASSWORD]`
-with the database password, percent-encoding any of `@ : / ? # %` in it (`@` is `%40`, `#` is `%23`).
-Do not use the direct `db.<project-ref>.supabase.co` host: it is IPv6 only and Vercel cannot reach it.
+### 2. URL and secret key
 
-### 2. CA certificate
+In the Supabase dashboard:
 
-Supabase signs its database certificates with its own authority, and the app verifies them.
-In the dashboard open **Database → Settings → SSL Configuration** and click **Download certificate**.
-The whole text of that file, `BEGIN` and `END` lines included, is the value of `DATABASE_CA_CERT`.
+- the project URL, `https://<project-ref>.supabase.co` (under **Project Settings → Data API**, or in
+  the **Connect** dialog), is `SUPABASE_URL`;
+- under **Project Settings → API Keys → Secret keys**, create or reveal a key starting `sb_secret_`:
+  that is `SUPABASE_SECRET_KEY`.
+
+**The secret key gives full access to the database, bypassing every access rule.** Keep it only in
+Vercel's encrypted environment variables: never in the code, a `.env` file that is committed, a
+chat or the browser. If it leaks, delete it in the same dashboard page and create a new one.
+The publishable key is not used and is refused.
 
 ### 3. Environment variables in Vercel
 
 Project → **Settings → Environment Variables**. Add each for **Preview** and for **Production**:
 
-| Name | Value |
-|---|---|
-| `DATABASE_URL` | the string from step 1 |
-| `DATABASE_CA_CERT` | the certificate text from step 2 (several lines, or one line with `\n` between them) |
-| `ADMIN_EMAIL` | first manager's email |
-| `ADMIN_PASSWORD` | first manager's password, at least 8 characters |
+| Name | Value | Sensitive |
+|---|---|---|
+| `SUPABASE_URL` | the project URL from step 2 | |
+| `SUPABASE_SECRET_KEY` | the `sb_secret_...` key from step 2 | yes |
+| `ADMIN_EMAIL` | first manager's email | |
+| `ADMIN_PASSWORD` | first manager's password, at least 8 characters | yes |
 
-The Supabase API keys (publishable and secret) are **not** needed: the app talks to Postgres directly.
-Do not add them.
+Tick **Sensitive** for the secret key and the password, so that nobody can read them back.
+Do not also set `DATABASE_URL` or `POSTGRES_URL`: either one takes precedence over the key.
 
 The two `ADMIN_` values create the first manager only while no manager exists; changing them later
 does not change that account (change the password under **Password** after signing in). A separate Supabase project for Preview keeps test bookings out of the
@@ -78,22 +86,26 @@ Variables apply to new deployments only, so redeploy after adding or changing th
 ### 4. Region
 
 Under **Settings → Functions**, set the function region to the one nearest the Supabase project
-(Mumbai `bom1` for a Mumbai database). Some pages run many queries one after another.
+(Mumbai `bom1` for a Mumbai database). Every query is a request to Supabase, and some pages run
+many one after another.
 
 ### 5. Check the preview
 
 Open `https://<preview-url>/api/health` (sign in to Vercel first if the preview is protected).
 
-- `{"ok":true}`: the database answers. The tables are created on this first contact.
+- `{"ok":true}`: the database answers and its schema is the current one.
 - `{"ok":false}` (status 503): look for `Health check failed:` in the deployment's runtime logs.
 
 | Logged | Meaning |
 |---|---|
-| `DATABASE_URL_MISSING`, `DATABASE_URL_INVALID` | variable absent for this environment, or malformed |
-| `DATABASE_CA_CERT_INVALID`, or a code containing `CERT` | wrong or missing certificate |
-| `ENOTFOUND` | wrong host (or the IPv6-only direct host) |
-| `28P01` | wrong database password |
-| `Error` | usually a connection that timed out: check host and port, and that the project is not paused |
+| `SCHEMA_OUTDATED` | `supabase/setup.sql` has not been run, or not since it last changed: step 1 |
+| `DATABASE_URL_MISSING` | neither the Supabase pair nor a connection string is set for this environment |
+| `SUPABASE_URL_INVALID` | `SUPABASE_URL` is not an `https://` address |
+| `SUPABASE_SECRET_KEY_INVALID` | the key is not an `sb_secret_` key (the publishable key, for example) |
+| `HTTP_401`, `HTTP_403` | the key is wrong, deleted, or for another project |
+| `42501` | permission denied: the key is not a secret key, or step 1 was not completed |
+| `ENOTFOUND`, `SUPABASE_UNREACHABLE` | wrong project URL, or the project is paused |
+| `SUPABASE_TIMEOUT` | Supabase did not answer within 10 seconds |
 
 A healthy check can still come with `First manager not created:` in the logs: `ADMIN_PASSWORD`
 must have 8 to 200 characters, and `ADMIN_EMAIL` must not belong to a caregiver.
@@ -101,11 +113,31 @@ must have 8 to 200 characters, and `ADMIN_EMAIL` must not belong to a caregiver.
 Then confirm `/` shows the landing page, `/book` loads and offers times once a caregiver has hours,
 you can sign in at `/staff/login`, and one test booking goes through: request, accept, approve, mark paid.
 
+### Alternative: a Postgres connection string
+
+Instead of the two Supabase variables, set `DATABASE_URL` (or connect the Supabase project to
+Vercel with Supabase's Vercel integration, which fills in `POSTGRES_URL`). The app then connects
+to Postgres directly, creates and updates the tables itself on first contact (no `setup.sql`), and
+needs the database's CA certificate:
+
+- `DATABASE_URL`: in the Supabase dashboard click **Connect** and copy the **Transaction pooler**
+  string, `postgresql://postgres.<project-ref>:[YOUR-PASSWORD]@aws-0-<region>.pooler.supabase.com:6543/postgres`.
+  Replace `[YOUR-PASSWORD]` with the database password, percent-encoding any of `@ : / ? # %` in it
+  (`@` is `%40`, `#` is `%23`). Do not use the direct `db.<project-ref>.supabase.co` host: it is
+  IPv6 only and Vercel cannot reach it.
+- `DATABASE_CA_CERT`: **Database → Settings → SSL Configuration → Download certificate**; the whole
+  text of that file, `BEGIN` and `END` lines included (several lines, or one line with `\n` between them).
+
+On this route the health check can also log `DATABASE_URL_INVALID`, `DATABASE_CA_CERT_INVALID` or
+a code containing `CERT` (certificate), `28P01` (wrong database password), or `Error` (usually a
+connection that timed out: check host and port).
+
 ## Before going live
 
 - Complete the deploy steps above.
-- The `pg` code is tested against embedded Postgres behind a local socket, not against Supabase
-  or its pooler. The preview check is the first real test.
+- The Supabase API route is tested against embedded Postgres behind a stand-in for Supabase's API,
+  and the `pg` route against embedded Postgres behind a local socket; neither against Supabase
+  itself, nor with parallel requests. The preview check is the first real test.
 - Publish a privacy policy: the form collects details about children.
 
 Not built yet: email, ID upload, online payment, WhatsApp/Instagram auto-reply,

@@ -14,6 +14,7 @@ import { PGLiteSocketServer } from '@electric-sql/pglite-socket';
 import { openDb, type Db } from '../lib/db.ts';
 import { createUser, login, logout, userForToken } from '../lib/auth.ts';
 import * as b from '../lib/bookings.ts';
+import { UserError } from '../lib/errors.ts';
 
 const now = { day: '2026-11-30', min: 600 };
 let lite: PGlite;
@@ -87,10 +88,13 @@ test('a booking goes from request to confirmed, and a login makes a session', as
 
   const row = (await b.getByToken(db, token))!;
   assert.deepEqual([row.status, row.child_ages, row.assigned, row.total], ['confirmed', [3, 5], 1, 1398]);
-  assert.ok(row.created_at instanceof Date);
+  assert.equal(typeof row.created_at, 'string');
+  assert.ok(Math.abs(new Date(row.created_at).getTime() - Date.now()) < 60_000);
   assert.deepEqual((await b.bookingsWithStatus(db, ['confirmed', 'completed'])).map((x) => x.id), [id]);
   assert.deepEqual(await b.bookingsWithStatus(db, ['declined']), []);
   assert.deepEqual((await b.history(db, id)).map((e) => e.action), ['requested', 'accepted', 'approved', 'paid']);
+  await assert.rejects(b.approve(db, id, manager),
+    (e) => e instanceof UserError && e.message === 'This booking cannot be marked approved from its current state.');
 
   const session = await login(db, 'asha@example.com', 'test-password-1');
   assert.equal((await userForToken(db, session))?.id, asha);

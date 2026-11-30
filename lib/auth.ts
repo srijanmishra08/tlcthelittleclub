@@ -65,14 +65,7 @@ export async function setPassword(db: Db, userId: number, password: string): Pro
  */
 async function reserveAttempt(db: Db, key: string, client: string) {
   await db.query(`delete from login_attempts where at <= now() - interval '15 minutes'`);
-  await db.tx(async (t) => {
-    await t.query('select pg_advisory_xact_lock(1, hashtext($1))', [key]);
-    const [{ mine, total }] = await t.query<{ mine: number; total: number }>(
-      `select count(*) filter (where client = $2)::int as mine, count(*)::int as total
-       from login_attempts where email = $1 and at > now() - interval '15 minutes'`, [key, client]);
-    if (mine >= MAX_FAILURES || total >= MAX_PER_ACCOUNT) throw new UserError('Too many attempts. Try again in 15 minutes.');
-    await t.query('insert into login_attempts (email, client) values ($1,$2)', [key, client]);
-  });
+  await db.query('select tlc_reserve_attempt($1, $2, $3, $4) as attempts', [key, client, MAX_FAILURES, MAX_PER_ACCOUNT]);
 }
 
 export async function login(db: Db, email: string, password: string, ip = ''): Promise<string> {
@@ -112,13 +105,9 @@ export async function changePassword(db: Db, userId: number, current: string, ne
     'select password_hash from users where id = $1 and active', [userId]);
   if (!user || !(await passwordMatches(current, user.password_hash))) throw wrong();
   const hash = await hashPassword(next);
-  await db.tx(async (t) => {
-    const changed = await t.query('update users set password_hash = $2 where id = $1 and password_hash = $3 returning id',
-      [userId, hash, user.password_hash]);
-    if (!changed.length) throw wrong();
-    await t.query('delete from sessions where user_id = $1 and token_hash <> $2', [userId, sha256(token)]);
-    await t.query('delete from login_attempts where email = $1', [key]);
-  });
+  // Only while the password is still the one just checked; ends the other sessions (lib/schema.ts).
+  await db.query('select tlc_change_password($1, $2, $3, $4, $5) as changed',
+    [userId, hash, user.password_hash, sha256(token), key]);
 }
 
 export async function userForToken(db: Db, token: string): Promise<User | null> {
