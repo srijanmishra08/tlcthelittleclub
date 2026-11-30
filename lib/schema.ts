@@ -319,6 +319,10 @@ begin
   end if;
   if exists (select from pg_roles where rolname = 'service_role') then
     grant execute on function ${FUNCTIONS} to service_role;
+    -- The functions run as their caller, and newer Supabase projects no longer grant these by default.
+    grant usage on schema public to service_role;
+    grant select, insert, update, delete on all tables in schema public to service_role;
+    grant usage, select on all sequences in schema public to service_role;
   end if;
 end $$;
 `;

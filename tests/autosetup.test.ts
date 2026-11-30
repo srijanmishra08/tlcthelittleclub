@@ -73,3 +73,15 @@ test('SUPABASE_ACCESS_TOKEN is picked up from the environment', () => {
   const choice = databaseChoice({ SUPABASE_URL: PROJECT, SUPABASE_SECRET_KEY: KEY, SUPABASE_ACCESS_TOKEN: TOKEN });
   assert.equal((choice as { accessToken?: string }).accessToken, TOKEN);
 });
+
+test('service_role gets the table and sequence rights the functions need, even without default grants', async () => {
+  const lite = new PGlite();
+  await lite.exec('create role service_role nologin');
+  await openSupabase(PROJECT, KEY, supabase(lite, []), TOKEN);
+  const [r] = (await lite.query<{ t: boolean; s: boolean; f: boolean }>(`select
+    has_table_privilege('service_role', 'bookings', 'select, insert, update, delete') as t,
+    has_sequence_privilege('service_role', 'bookings_id_seq', 'usage') as s,
+    has_function_privilege('service_role', 'tlc_sql(text)', 'execute') as f`)).rows;
+  assert.deepEqual(r, { t: true, s: true, f: true });
+  await lite.close();
+});

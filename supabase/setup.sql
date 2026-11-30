@@ -298,9 +298,13 @@ begin
   end if;
   if exists (select from pg_roles where rolname = 'service_role') then
     grant execute on function tlc_sql(text), tlc_free_staff(text, text, int, int, text[]), tlc_set_weekly(int, int[], int[], int[]), tlc_create_booking(text, text, text, int, int, int[], text, text, text, text, text, text, text, int, int, text, text, text, text, text, text, int, int), tlc_accept_booking(int, int, int, int, text[]), tlc_unassign(int, int, int, text[]), tlc_transition(int, int, text[], text, text, int), tlc_reserve_attempt(text, text, int, int), tlc_change_password(int, text, text, text, text) to service_role;
+    -- The functions run as their caller, and newer Supabase projects no longer grant these by default.
+    grant usage on schema public to service_role;
+    grant select, insert, update, delete on all tables in schema public to service_role;
+    grant usage, select on all sequences in schema public to service_role;
   end if;
 end $$;
 delete from schema_version;
-insert into schema_version (hash) values ('ca885a474eb019d0eacb63ae1c4eaa6633bcce5409fa372686e3bbb387cc52ba');
+insert into schema_version (hash) values ('3601b7685b6ba0c7849fd4adbe0e52863ce172b5bb2b39260f1d1ea5439857a3');
 notify pgrst, 'reload schema';
 commit;
