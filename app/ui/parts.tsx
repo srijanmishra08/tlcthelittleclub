@@ -1,0 +1,41 @@
+import Link from 'next/link';
+import { STATUS_LABEL, fmtDay, fmtTime, staffNeeded } from '../../lib/rules.ts';
+import type { Booking } from '../../lib/bookings.ts';
+import type { User } from '../../lib/auth.ts';
+import { signOut } from '../staff/actions.ts';
+
+export const Tag = ({ status }: { status: string }) => <span className={`tag s-${status}`}>{STATUS_LABEL[status]}</span>;
+
+export const ErrorNote = ({ message }: { message?: string }) =>
+  message ? <p className="alert" role="alert">{message}</p> : null;
+
+export const when = (b: { day: string; start_min: number; end_min: number }) =>
+  `${fmtDay(b.day)}, ${fmtTime(b.start_min)} – ${fmtTime(b.end_min)}`;
+
+export function TeamNav({ user }: { user: User }) {
+  return (
+    <nav className="bar">
+      <strong>TLC {user.role === 'manager' ? 'Manager' : 'Caregiver'}</strong>
+      {user.role === 'manager' && (<><Link href="/admin">Calendar</Link><Link href="/admin/team">Team</Link></>)}
+      {user.role === 'staff' && <Link href="/staff">Schedule</Link>}
+      <Link href="/staff/password">Password</Link>
+      <span className="muted">{user.name}</span>
+      <form action={signOut}><button className="ghost small">Sign out</button></form>
+    </nav>
+  );
+}
+
+export function BookingLine({ b, children }: { b: Booking; children?: React.ReactNode }) {
+  const need = staffNeeded(b.child_ages.length);
+  return (
+    <div className="card row between">
+      <div>
+        <strong>{when(b)}</strong> <Tag status={b.status} />
+        <div className="muted">
+          {b.event_type} · {b.city} · {b.location && `${b.location} · `}{b.child_ages.length} child(ren), age {b.child_ages.join(', ')} · caregivers {b.assigned}/{need}
+        </div>
+      </div>
+      <div className="row">{children}</div>
+    </div>
+  );
+}
