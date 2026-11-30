@@ -20,6 +20,7 @@ const FUNCTIONS = [
   'tlc_transition(int, int, text[], text, text, int)',
   'tlc_reserve_attempt(text, text, int, int)',
   'tlc_change_password(int, text, text, text, text)',
+  'tlc_delete_staff(int, int, text, text[])',
 ].join(', ');
 
 export const SCHEMA = `
@@ -103,6 +104,7 @@ create table if not exists booking_events (
 alter table users add column if not exists city text not null default 'Raipur';
 alter table bookings add column if not exists city text not null default 'Raipur';
 alter table bookings add column if not exists event_type text not null default 'Other';
+alter table users add column if not exists deleted boolean not null default false;
 alter table login_attempts add column if not exists client text not null default '';
 alter table users enable row level security;
 alter table sessions enable row level security;
@@ -251,6 +253,41 @@ begin
     update bookings set status = 'requested' where id = p_booking;
   end if;
   return true;
+end $$;
+
+-- Takes a caregiver off every upcoming booking and removes the account. Someone who appears in a
+-- booking's history is kept as a nameless-login record (inactive, email freed) so history still reads.
+-- Returns the bookings that now need another caregiver.
+create or replace function tlc_delete_staff(p_staff int, p_actor int, p_today text, p_live text[])
+returns jsonb language plpgsql set search_path = public as $$
+declare bk record; freed jsonb := '[]';
+begin
+  perform 1 from users where id = p_staff and role = 'staff' and not deleted for update;
+  if not found then raise exception 'USER:%', 'That caregiver no longer exists.'; end if;
+  for bk in
+    select b.id, b.day, b.status from assignments a join bookings b on b.id = a.booking_id
+    where a.staff_id = p_staff and b.day >= p_today and b.status = any(p_live)
+    order by b.day, b.start_min for update of b
+  loop
+    delete from assignments where booking_id = bk.id and staff_id = p_staff;
+    insert into booking_events (booking_id, actor_id, action) values (bk.id, p_actor, 'unassigned');
+    if bk.status = 'staff_accepted' then
+      update bookings set status = 'requested' where id = bk.id;
+    end if;
+    freed := freed || jsonb_build_object('id', bk.id, 'day', bk.day);
+  end loop;
+  delete from sessions where user_id = p_staff;
+  delete from weekly_availability where user_id = p_staff;
+  delete from time_off where user_id = p_staff;
+  delete from passes where staff_id = p_staff;
+  if exists (select 1 from assignments where staff_id = p_staff)
+     or exists (select 1 from booking_events where actor_id = p_staff) then
+    update users set deleted = true, active = false, password_hash = '-',
+      email = 'deleted-' || id || '@removed.invalid' where id = p_staff;
+  else
+    delete from users where id = p_staff;
+  end if;
+  return freed;
 end $$;
 
 -- Moves a booking from one of p_from to p_to. With p_children_per_staff, also refuses when the

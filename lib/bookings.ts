@@ -194,21 +194,17 @@ export const cancel = transition(['requested', 'staff_accepted', 'manager_accept
 
 export const listStaff = (db: Db) =>
   db.query<Person & { email: string; active: boolean; city: City }>(
-    `select id, name, email, active, city from users where role = 'staff' order by active desc, name`);
+    `select id, name, email, active, city from users where role = 'staff' and not deleted order by name`);
 
 const bookedMessage = (booked: Booking[]) =>
   `Still booked on ${booked.map((x) => `#${x.id} (${fmtDay(x.day)})`).join(', ')}. ` +
   'Open each one from the calendar and remove them first.';
 
-export async function setStaffActive(db: Db, staffId: number, active: boolean, now: Now) {
-  if (!active) {
-    const booked = await scheduleFor(db, staffId, now.day);
-    if (booked.length) {
-      throw new UserError(bookedMessage(booked));
-    }
-    await db.query('delete from sessions where user_id = $1', [staffId]);
-  }
-  await db.query(`update users set active = $2 where id = $1 and role = 'staff'`, [staffId, active]);
+/** Removes a caregiver. Returns the upcoming bookings they were taken off. */
+export async function deleteStaff(db: Db, staffId: number, managerId: number, now: Now) {
+  const [{ freed }] = await db.query<{ freed: { id: number; day: string }[] }>(
+    'select tlc_delete_staff($1, $2, $3, $4) as freed', [staffId, managerId, now.day, LIVE_STATUSES]);
+  return freed;
 }
 
 export async function setStaffCity(db: Db, staffId: number, city: City, now: Now) {

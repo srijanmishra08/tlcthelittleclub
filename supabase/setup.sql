@@ -82,6 +82,7 @@ create table if not exists booking_events (
 alter table users add column if not exists city text not null default 'Raipur';
 alter table bookings add column if not exists city text not null default 'Raipur';
 alter table bookings add column if not exists event_type text not null default 'Other';
+alter table users add column if not exists deleted boolean not null default false;
 alter table login_attempts add column if not exists client text not null default '';
 alter table users enable row level security;
 alter table sessions enable row level security;
@@ -232,6 +233,41 @@ begin
   return true;
 end $$;
 
+-- Takes a caregiver off every upcoming booking and removes the account. Someone who appears in a
+-- booking's history is kept as a nameless-login record (inactive, email freed) so history still reads.
+-- Returns the bookings that now need another caregiver.
+create or replace function tlc_delete_staff(p_staff int, p_actor int, p_today text, p_live text[])
+returns jsonb language plpgsql set search_path = public as $$
+declare bk record; freed jsonb := '[]';
+begin
+  perform 1 from users where id = p_staff and role = 'staff' and not deleted for update;
+  if not found then raise exception 'USER:%', 'That caregiver no longer exists.'; end if;
+  for bk in
+    select b.id, b.day, b.status from assignments a join bookings b on b.id = a.booking_id
+    where a.staff_id = p_staff and b.day >= p_today and b.status = any(p_live)
+    order by b.day, b.start_min for update of b
+  loop
+    delete from assignments where booking_id = bk.id and staff_id = p_staff;
+    insert into booking_events (booking_id, actor_id, action) values (bk.id, p_actor, 'unassigned');
+    if bk.status = 'staff_accepted' then
+      update bookings set status = 'requested' where id = bk.id;
+    end if;
+    freed := freed || jsonb_build_object('id', bk.id, 'day', bk.day);
+  end loop;
+  delete from sessions where user_id = p_staff;
+  delete from weekly_availability where user_id = p_staff;
+  delete from time_off where user_id = p_staff;
+  delete from passes where staff_id = p_staff;
+  if exists (select 1 from assignments where staff_id = p_staff)
+     or exists (select 1 from booking_events where actor_id = p_staff) then
+    update users set deleted = true, active = false, password_hash = '-',
+      email = 'deleted-' || id || '@removed.invalid' where id = p_staff;
+  else
+    delete from users where id = p_staff;
+  end if;
+  return freed;
+end $$;
+
 -- Moves a booking from one of p_from to p_to. With p_children_per_staff, also refuses when the
 -- booking is short of caregivers (marking the advance received). Returns the new status.
 create or replace function tlc_transition(p_booking int, p_actor int, p_from text[], p_to text, p_action text, p_children_per_staff int)
@@ -285,19 +321,19 @@ begin
   return true;
 end $$;
 
-revoke execute on function tlc_sql(text), tlc_free_staff(text, text, int, int, text[]), tlc_set_weekly(int, int[], int[], int[]), tlc_create_booking(text, text, text, int, int, int[], text, text, text, text, text, text, text, int, int, text, text, text, text, text, text, int, int), tlc_accept_booking(int, int, int, int, text[]), tlc_unassign(int, int, int, text[]), tlc_transition(int, int, text[], text, text, int), tlc_reserve_attempt(text, text, int, int), tlc_change_password(int, text, text, text, text) from public;
+revoke execute on function tlc_sql(text), tlc_free_staff(text, text, int, int, text[]), tlc_set_weekly(int, int[], int[], int[]), tlc_create_booking(text, text, text, int, int, int[], text, text, text, text, text, text, text, int, int, text, text, text, text, text, text, int, int), tlc_accept_booking(int, int, int, int, text[]), tlc_unassign(int, int, int, text[]), tlc_transition(int, int, text[], text, text, int), tlc_reserve_attempt(text, text, int, int), tlc_change_password(int, text, text, text, text), tlc_delete_staff(int, int, text, text[]) from public;
 -- Supabase grants new functions to its API roles by default: take them back from the publishable
 -- key's roles, and give the secret key's role what tlc_sql calls. Skipped where the roles do not exist.
 do $$
 begin
   if exists (select from pg_roles where rolname = 'anon') then
-    revoke execute on function tlc_sql(text), tlc_free_staff(text, text, int, int, text[]), tlc_set_weekly(int, int[], int[], int[]), tlc_create_booking(text, text, text, int, int, int[], text, text, text, text, text, text, text, int, int, text, text, text, text, text, text, int, int), tlc_accept_booking(int, int, int, int, text[]), tlc_unassign(int, int, int, text[]), tlc_transition(int, int, text[], text, text, int), tlc_reserve_attempt(text, text, int, int), tlc_change_password(int, text, text, text, text) from anon;
+    revoke execute on function tlc_sql(text), tlc_free_staff(text, text, int, int, text[]), tlc_set_weekly(int, int[], int[], int[]), tlc_create_booking(text, text, text, int, int, int[], text, text, text, text, text, text, text, int, int, text, text, text, text, text, text, int, int), tlc_accept_booking(int, int, int, int, text[]), tlc_unassign(int, int, int, text[]), tlc_transition(int, int, text[], text, text, int), tlc_reserve_attempt(text, text, int, int), tlc_change_password(int, text, text, text, text), tlc_delete_staff(int, int, text, text[]) from anon;
   end if;
   if exists (select from pg_roles where rolname = 'authenticated') then
-    revoke execute on function tlc_sql(text), tlc_free_staff(text, text, int, int, text[]), tlc_set_weekly(int, int[], int[], int[]), tlc_create_booking(text, text, text, int, int, int[], text, text, text, text, text, text, text, int, int, text, text, text, text, text, text, int, int), tlc_accept_booking(int, int, int, int, text[]), tlc_unassign(int, int, int, text[]), tlc_transition(int, int, text[], text, text, int), tlc_reserve_attempt(text, text, int, int), tlc_change_password(int, text, text, text, text) from authenticated;
+    revoke execute on function tlc_sql(text), tlc_free_staff(text, text, int, int, text[]), tlc_set_weekly(int, int[], int[], int[]), tlc_create_booking(text, text, text, int, int, int[], text, text, text, text, text, text, text, int, int, text, text, text, text, text, text, int, int), tlc_accept_booking(int, int, int, int, text[]), tlc_unassign(int, int, int, text[]), tlc_transition(int, int, text[], text, text, int), tlc_reserve_attempt(text, text, int, int), tlc_change_password(int, text, text, text, text), tlc_delete_staff(int, int, text, text[]) from authenticated;
   end if;
   if exists (select from pg_roles where rolname = 'service_role') then
-    grant execute on function tlc_sql(text), tlc_free_staff(text, text, int, int, text[]), tlc_set_weekly(int, int[], int[], int[]), tlc_create_booking(text, text, text, int, int, int[], text, text, text, text, text, text, text, int, int, text, text, text, text, text, text, int, int), tlc_accept_booking(int, int, int, int, text[]), tlc_unassign(int, int, int, text[]), tlc_transition(int, int, text[], text, text, int), tlc_reserve_attempt(text, text, int, int), tlc_change_password(int, text, text, text, text) to service_role;
+    grant execute on function tlc_sql(text), tlc_free_staff(text, text, int, int, text[]), tlc_set_weekly(int, int[], int[], int[]), tlc_create_booking(text, text, text, int, int, int[], text, text, text, text, text, text, text, int, int, text, text, text, text, text, text, int, int), tlc_accept_booking(int, int, int, int, text[]), tlc_unassign(int, int, int, text[]), tlc_transition(int, int, text[], text, text, int), tlc_reserve_attempt(text, text, int, int), tlc_change_password(int, text, text, text, text), tlc_delete_staff(int, int, text, text[]) to service_role;
     -- The functions run as their caller, and newer Supabase projects no longer grant these by default.
     grant usage on schema public to service_role;
     grant select, insert, update, delete on all tables in schema public to service_role;
@@ -305,6 +341,6 @@ begin
   end if;
 end $$;
 delete from schema_version;
-insert into schema_version (hash) values ('3601b7685b6ba0c7849fd4adbe0e52863ce172b5bb2b39260f1d1ea5439857a3');
+insert into schema_version (hash) values ('29ec53bee09d51cccb4956b6e7b7326c2f787a481cd1cab134ba4f1274f89ed0');
 notify pgrst, 'reload schema';
 commit;

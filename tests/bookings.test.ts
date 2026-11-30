@@ -1,7 +1,7 @@
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb, type Db } from '../lib/db.ts';
-import { createUser } from '../lib/auth.ts';
+import { createUser, login, userForToken } from '../lib/auth.ts';
 import * as b from '../lib/bookings.ts';
 import { TERMS, TERMS_VERSION } from '../lib/terms.ts';
 import type { BookingInput } from '../lib/rules.ts';
@@ -149,13 +149,10 @@ test('cancelling frees the caregiver again', async () => {
   assert.equal((await b.freeStaff(db, 'Raipur', DAY, 1080, 1170)).length, 2);
 });
 
-test('cannot take a day off or be deactivated while booked', async () => {
+test('cannot take a day off while booked', async () => {
   const { id } = await b.createBooking(db, input(), now);
   await b.acceptBooking(db, id, asha);
   await assert.rejects(b.addTimeOff(db, asha, DAY), /booked/);
-  await assert.rejects(b.setStaffActive(db, asha, false, now), /booked/);
-  await b.setStaffActive(db, bina, false, now);
-  assert.equal((await b.freeStaff(db, 'Raipur', DAY, 1080, 1170)).length, 0);
 });
 
 test('weekly hours must end after they start', async () => {
@@ -303,8 +300,50 @@ test('a caregiver’s open requests are one database call however many requests 
   assert.ok(open.every((r) => r.location === ''));
 });
 
-test('refusing to deactivate a booked caregiver names the dates to reassign', async () => {
+const emails = async () => (await b.listStaff(db)).map((x) => x.email);
+
+test('deleting a new caregiver removes them completely and frees the email', async () => {
+  assert.deepEqual(await b.deleteStaff(db, bina, manager, now), []);
+  assert.deepEqual(await emails(), ['asha@example.com']);
+  assert.equal((await db.query('select 1 from users where id = $1', [bina])).length, 0);
+  await makeStaff('bina');
+});
+
+test('deleting a booked caregiver frees the booking and says which one needs another', async () => {
   const { id } = await b.createBooking(db, input(), now);
   await b.acceptBooking(db, id, asha);
-  await assert.rejects(b.setStaffActive(db, asha, false, now), /Wed, 2 Dec, 2026/);
+  const freed = await b.deleteStaff(db, asha, manager, now);
+  assert.deepEqual(freed, [{ id, day: DAY }]);
+  assert.equal(await status(id), 'requested');
+  assert.deepEqual(await b.assignedStaff(db, id), []);
+  assert.deepEqual(await emails(), ['bina@example.com']);
+  assert.equal((await b.history(db, id)).at(-1)!.action, 'unassigned');
+  assert.deepEqual((await b.freeStaff(db, 'Raipur', DAY, 1080, 1170)).map((x) => x.id), [bina]);
+});
+
+test('a confirmed booking stays confirmed but short, and history keeps the name', async () => {
+  const { id } = await b.createBooking(db, input(), now);
+  await b.acceptBooking(db, id, asha);
+  await b.approve(db, id, manager);
+  await b.markPaid(db, id, manager);
+  assert.equal((await b.deleteStaff(db, asha, manager, now)).length, 1);
+  assert.equal(await status(id), 'confirmed');
+  assert.equal((await b.getBooking(db, id))!.assigned, 0);
+  assert.equal((await b.history(db, id)).find((e) => e.action === 'accepted')!.actor, 'asha');
+  await makeStaff('asha');
+});
+
+test('a deleted caregiver cannot sign in and their sessions end', async () => {
+  const token = await login(db, 'asha@example.com', 'test-password-1');
+  const { id } = await b.createBooking(db, input(), now);
+  await b.acceptBooking(db, id, asha);
+  await b.deleteStaff(db, asha, manager, now);
+  assert.equal(await userForToken(db, token), null);
+  await assert.rejects(login(db, 'asha@example.com', 'test-password-1'), /Wrong/);
+});
+
+test('only caregivers can be deleted, and only once', async () => {
+  await assert.rejects(b.deleteStaff(db, manager, manager, now), /no longer exists/);
+  await b.deleteStaff(db, bina, manager, now);
+  await assert.rejects(b.deleteStaff(db, bina, manager, now), /no longer exists/);
 });

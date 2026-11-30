@@ -1,7 +1,7 @@
 'use server';
 import * as bookings from '../../lib/bookings.ts';
 import { createUser, setPassword } from '../../lib/auth.ts';
-import { istNow, type City } from '../../lib/rules.ts';
+import { fmtDay, istNow, type City } from '../../lib/rules.ts';
 import { attempt, db, requireUser } from '../../lib/server.ts';
 import type { Db } from '../../lib/db.ts';
 
@@ -37,9 +37,15 @@ export async function addStaff(form: FormData) {
     city: text(form, 'city') as City,
   }), 'Caregiver added. Set their weekly hours next.');
 }
-export async function toggleStaff(form: FormData) {
-  await onTeam('/admin/team', (d) => bookings.setStaffActive(d, num(form, 'staffId'), text(form, 'active') === 'true', istNow()),
-    text(form, 'active') === 'true' ? 'Caregiver activated.' : 'Caregiver deactivated and signed out.');
+export async function deleteStaff(form: FormData) {
+  const user = await requireUser('manager');
+  let message = 'Caregiver deleted.';
+  await attempt('/admin/team', async () => {
+    const freed = await bookings.deleteStaff(await db(), num(form, 'staffId'), user.id, istNow());
+    if (freed.length) {
+      message = `Caregiver deleted. Now needing another caregiver: ${freed.map((b) => `#${b.id} (${fmtDay(b.day)})`).join(', ')}.`;
+    }
+  }, undefined, () => message);
 }
 export async function changeCity(form: FormData) {
   const id = num(form, 'staffId');
@@ -47,8 +53,8 @@ export async function changeCity(form: FormData) {
 }
 export async function resetPassword(form: FormData) {
   const id = num(form, 'staffId');
-  await onTeam(`/admin/team/${id}`, async (d) => {
+  await onTeam('/admin/team', async (d) => {
     // Staff accounts only: this form must not be able to change a manager's password.
     if ((await bookings.listStaff(d)).some((s) => s.id === id)) await setPassword(d, id, text(form, 'password'));
-  }, 'Password set. Their other sessions were signed out.');
+  }, 'Password changed. They have been signed out and must use the new one.');
 }
