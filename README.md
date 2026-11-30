@@ -40,6 +40,11 @@ alternative at the end of this section.)
 
 ### 1. Create the tables
 
+Automatic (recommended): add `SUPABASE_ACCESS_TOKEN` to Vercel (Supabase > Account > Access Tokens,
+marked Sensitive). On start the app sees missing or outdated tables and creates them through the
+Supabase Management API, so nobody runs SQL by hand. The token can manage every project in that
+Supabase account; keep it only in Vercel's encrypted variables. Without it, do this once by hand:
+
 In the Supabase dashboard open **SQL Editor**, start a **New query**, paste the whole of
 [`supabase/setup.sql`](supabase/setup.sql) and click **Run**. It creates the tables and the functions
 the app calls, and records which version of the schema it is.

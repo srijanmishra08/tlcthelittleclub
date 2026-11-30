@@ -23,9 +23,11 @@ export function setupSql(): string {
   return `-- Generated from lib/schema.ts by \`npm run setup-sql\`. Do not edit by hand.
 -- Run all of it in Supabase: SQL Editor > New query > paste > Run. Run it again whenever it changes.
 begin;
+select pg_advisory_xact_lock(727274);
 ${SCHEMA.trim()}
 delete from schema_version;
 insert into schema_version (hash) values ('${SCHEMA_HASH}');
+notify pgrst, 'reload schema';
 commit;
 `;
 }
@@ -220,7 +222,14 @@ const outdated = () => configError('SCHEMA_OUTDATED',
  * anything that needs more is a function in lib/schema.ts. The schema cannot be applied this way:
  * supabase/setup.sql is run by hand, and opening checks that it is the current one.
  */
-export async function openSupabase(url: string, secretKey: string, fetchImpl: typeof fetch = fetch): Promise<Db> {
+/**
+ * Supabase over its REST API with the project's secret key. With an access token (Supabase account
+ * > Access Tokens) a project whose tables are missing or out of date is set up automatically
+ * through the Management API; without one it reports SCHEMA_OUTDATED.
+ */
+export async function openSupabase(
+  url: string, secretKey: string, fetchImpl: typeof fetch = fetch, accessToken = '',
+): Promise<Db> {
   let project: URL;
   try {
     project = new URL(url);
@@ -270,15 +279,44 @@ export async function openSupabase(url: string, secretKey: string, fetchImpl: ty
     return body as T[];
   };
 
-  let rows: { hash: string }[];
-  try {
-    rows = await query<{ hash: string }>('select hash from schema_version');
-  } catch (error) {
-    // No tlc_sql (PGRST202) or no table: setup.sql has not been run.
-    if (['PGRST202', '42883', '42P01'].includes((error as { code?: string }).code ?? '')) throw outdated();
-    throw error;
+  const current = async () => {
+    try {
+      return (await query<{ hash: string }>('select hash from schema_version')).some((r) => r.hash === SCHEMA_HASH);
+    } catch (error) {
+      // No tlc_sql (PGRST202) or no table: the project has not been set up.
+      if (['PGRST202', '42883', '42P01'].includes((error as { code?: string }).code ?? '')) return false;
+      throw error;
+    }
+  };
+
+  const setUp = async () => {
+    const ref = project.hostname.endsWith('.supabase.co') ? project.hostname.split('.')[0] : '';
+    if (!ref) throw configError('SUPABASE_SETUP_NO_PROJECT', 'Automatic setup needs a https://<ref>.supabase.co SUPABASE_URL.');
+    let response: Response;
+    try {
+      response = await fetchImpl(`https://api.supabase.com/v1/projects/${ref}/database/query`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ query: setupSql() }),
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch (error) {
+      throw configError((error as Error).name === 'TimeoutError' ? 'SUPABASE_SETUP_TIMEOUT' : 'SUPABASE_SETUP_UNREACHABLE',
+        'Could not reach the Supabase Management API.');
+    }
+    // The body is not repeated: it may echo the request.
+    if (!response.ok) throw configError(`SUPABASE_SETUP_HTTP_${response.status}`, 'Supabase refused the automatic setup.');
+    console.log('Supabase project set up from lib/schema.ts');
+  };
+
+  if (!(await current())) {
+    if (!accessToken) throw outdated();
+    await setUp();
+    // PostgREST reloads its schema cache shortly after; wait for the new functions to appear.
+    let ready = false;
+    for (let i = 0; i < 10 && !(ready = await current()); i++) await new Promise((r) => setTimeout(r, 500));
+    if (!ready) throw outdated();
   }
-  if (!rows.some((r) => r.hash === SCHEMA_HASH)) throw outdated();
 
   return {
     query,

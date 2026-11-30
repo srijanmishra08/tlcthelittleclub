@@ -1,6 +1,7 @@
 -- Generated from lib/schema.ts by `npm run setup-sql`. Do not edit by hand.
 -- Run all of it in Supabase: SQL Editor > New query > paste > Run. Run it again whenever it changes.
 begin;
+select pg_advisory_xact_lock(727274);
 create table if not exists users (
   id serial primary key,
   name text not null,
@@ -301,4 +302,5 @@ begin
 end $$;
 delete from schema_version;
 insert into schema_version (hash) values ('ca885a474eb019d0eacb63ae1c4eaa6633bcce5409fa372686e3bbb387cc52ba');
+notify pgrst, 'reload schema';
 commit;

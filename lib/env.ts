@@ -9,7 +9,7 @@ export const databaseUrl = (env: Env): string | undefined =>
 
 export type DatabaseChoice =
   | { kind: 'postgres'; url: string }
-  | { kind: 'supabase'; url: string; key: string }
+  | { kind: 'supabase'; url: string; key: string; accessToken?: string }
   | { kind: 'embedded' };
 
 /**
@@ -20,7 +20,7 @@ export function databaseChoice(env: Env): DatabaseChoice {
   const url = databaseUrl(env);
   if (url) return { kind: 'postgres', url };
   if (env.SUPABASE_URL && env.SUPABASE_SECRET_KEY) {
-    return { kind: 'supabase', url: env.SUPABASE_URL, key: env.SUPABASE_SECRET_KEY };
+    return { kind: 'supabase', url: env.SUPABASE_URL, key: env.SUPABASE_SECRET_KEY, ...(env.SUPABASE_ACCESS_TOKEN && { accessToken: env.SUPABASE_ACCESS_TOKEN }) };
   }
   if (env.VERCEL) {
     throw Object.assign(

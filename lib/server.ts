@@ -14,7 +14,7 @@ const shared = globalThis as { tlcDb?: Promise<Db> };
 async function open(): Promise<Db> {
   const choice = databaseChoice(process.env);
   if (choice.kind === 'postgres') return openDb(choice.url);
-  if (choice.kind === 'supabase') return openSupabase(choice.url, choice.key);
+  if (choice.kind === 'supabase') return openSupabase(choice.url, choice.key, fetch, choice.accessToken);
   mkdirSync('.data', { recursive: true });
   return openDb(undefined, '.data/pg');
 }
