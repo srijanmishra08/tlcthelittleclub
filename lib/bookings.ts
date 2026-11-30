@@ -221,3 +221,9 @@ export async function setStaffCity(db: Db, staffId: number, city: City, now: Now
   }
   await db.query(`update users set city = $2 where id = $1 and role = 'staff'`, [staffId, city]);
 }
+
+/** Goes up with every change to any booking (each one writes an event), so dashboards know when to reload. */
+export async function latestChange(db: Db): Promise<number> {
+  const [{ v }] = await db.query<{ v: number }>('select coalesce(max(id), 0)::int as v from booking_events');
+  return v;
+}

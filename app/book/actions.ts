@@ -1,7 +1,10 @@
 'use server';
+import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { createBooking } from '../../lib/bookings.ts';
+import { after } from 'next/server';
+import { createBooking, getBooking } from '../../lib/bookings.ts';
 import { UserError } from '../../lib/errors.ts';
+import { notifyNewBooking } from '../../lib/notify.ts';
 import { istNow, parseBookingInput } from '../../lib/rules.ts';
 import { clientIp, db } from '../../lib/server.ts';
 
@@ -12,12 +15,20 @@ export async function submitBooking(_: FormState, form: FormData): Promise<FormS
   if (form.get('website')) return { errors: {}, message: 'Could not send the request.' };
   const parsed = parseBookingInput(Object.fromEntries(form));
   if (!parsed.ok) return { errors: parsed.errors, message: 'Please check the highlighted fields.' };
+  let id: number;
   let token: string;
   try {
-    ({ token } = await createBooking(await db(), parsed.value, istNow(), await clientIp()));
+    ({ id, token } = await createBooking(await db(), parsed.value, istNow(), await clientIp()));
   } catch (e) {
     if (!(e instanceof UserError)) throw e;
     return { errors: {}, message: e.message };
   }
+  // Sent after the response, so the parent never waits for (or sees) the manager's email.
+  const h = await headers();
+  const site = `${h.get('x-forwarded-proto') ?? 'http'}://${h.get('host')}`;
+  after(async () => {
+    const booking = await getBooking(await db(), id);
+    if (booking) await notifyNewBooking(booking, site);
+  });
   redirect(`/booking/${token}`);
 }

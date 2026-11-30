@@ -3,6 +3,7 @@ import { STATUS_LABEL, fmtDay, fmtTime, staffNeeded } from '../../lib/rules.ts';
 import type { Booking } from '../../lib/bookings.ts';
 import type { User } from '../../lib/auth.ts';
 import { signOut } from '../staff/actions.ts';
+import AutoRefresh from './AutoRefresh.tsx';
 import Flash from './Flash.tsx';
 import Submit from './Submit.tsx';
 
@@ -30,6 +31,7 @@ export function TeamNav({ user }: { user: User }) {
       <form action={signOut}><Submit className="ghost small">Sign out</Submit></form>
     </nav>
     <Flash />
+    <AutoRefresh />
     </>
   );
 }

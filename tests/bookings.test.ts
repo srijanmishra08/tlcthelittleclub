@@ -405,3 +405,13 @@ test('the earlier create-booking function signature still works while an old dep
   const row = (await b.getBooking(db, id))!;
   assert.deepEqual([row.end_day, row.service_type], [DAY, 'hourly']);
 });
+
+test('the change marker moves whenever a booking changes', async () => {
+  const start = await b.latestChange(db);
+  const { id } = await b.createBooking(db, input(), now);
+  const created = await b.latestChange(db);
+  assert.ok(created > start);
+  assert.equal(await b.latestChange(db), created);
+  await b.acceptBooking(db, id, asha);
+  assert.ok((await b.latestChange(db)) > created);
+});
