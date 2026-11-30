@@ -64,7 +64,7 @@ export async function requireUser(role?: Role): Promise<User> {
 }
 
 /** Runs an action, then returns to `back` with any user-facing error in the URL, or goes to `done`. */
-export async function attempt(back: string, action: () => Promise<unknown>, done = back): Promise<never> {
+export async function attempt(back: string, action: () => Promise<unknown>, done = back, ok = ''): Promise<never> {
   let error = '';
   try {
     await action();
@@ -72,5 +72,6 @@ export async function attempt(back: string, action: () => Promise<unknown>, done
     if (!(e instanceof UserError)) throw e;
     error = e.message;
   }
-  redirect(error ? `${back}${back.includes('?') ? '&' : '?'}error=${encodeURIComponent(error)}` : done);
+  const add = (url: string, key: string, value: string) => `${url}${url.includes('?') ? '&' : '?'}${key}=${encodeURIComponent(value)}`;
+  redirect(error ? add(back, 'error', error) : ok ? add(done, 'ok', ok) : done);
 }

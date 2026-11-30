@@ -38,12 +38,12 @@ export async function changeOwnPassword(form: FormData) {
 
 export async function accept(form: FormData) {
   const user = await requireUser('staff');
-  await attempt('/staff', async () => bookings.acceptBooking(await db(), Number(form.get('bookingId')), user.id));
+  await attempt('/staff', async () => bookings.acceptBooking(await db(), Number(form.get('bookingId')), user.id), undefined, 'Request accepted.');
 }
 
 export async function pass(form: FormData) {
   const user = await requireUser('staff');
-  await attempt('/staff', async () => bookings.passBooking(await db(), Number(form.get('bookingId')), user.id));
+  await attempt('/staff', async () => bookings.passBooking(await db(), Number(form.get('bookingId')), user.id), undefined, 'Request hidden.');
 }
 
 // Availability: caregivers can only change their own; managers may change anyone's.
@@ -56,15 +56,15 @@ async function target(form: FormData) {
 
 export async function saveHours(form: FormData) {
   const { id, back } = await target(form);
-  await attempt(back, async () => bookings.setWeekly(await db(), id, parseWeekly((k) => text(form, k))));
+  await attempt(back, async () => bookings.setWeekly(await db(), id, parseWeekly((k) => text(form, k))), undefined, 'Hours saved.');
 }
 
 export async function addDayOff(form: FormData) {
   const { id, back } = await target(form);
-  await attempt(back, async () => bookings.addTimeOff(await db(), id, text(form, 'day')));
+  await attempt(back, async () => bookings.addTimeOff(await db(), id, text(form, 'day')), undefined, 'Day off added.');
 }
 
 export async function removeDayOff(form: FormData) {
   const { id, back } = await target(form);
-  await attempt(back, async () => bookings.removeTimeOff(await db(), id, text(form, 'day')));
+  await attempt(back, async () => bookings.removeTimeOff(await db(), id, text(form, 'day')), undefined, 'Day off removed.');
 }

@@ -1,6 +1,7 @@
 import { requireUser } from '../../../lib/server.ts';
 import { ErrorNote, TeamNav } from '../../ui/parts.tsx';
 import { changeOwnPassword } from '../actions.ts';
+import Submit from '../../ui/Submit.tsx';
 
 export default async function Password({ searchParams }: { searchParams: Promise<{ error?: string; done?: string }> }) {
   const user = await requireUser();
@@ -22,7 +23,7 @@ export default async function Password({ searchParams }: { searchParams: Promise
           {field('current', 'Current password', { autoComplete: 'current-password' })}
           {field('password', 'New password (8+ characters)', { autoComplete: 'new-password', minLength: 8 })}
           {field('repeat', 'New password again', { autoComplete: 'new-password', minLength: 8 })}
-          <button>Change password</button>
+          <Submit>Change password</Submit>
         </form>
       </main>
     </>

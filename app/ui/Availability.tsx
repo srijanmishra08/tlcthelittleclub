@@ -2,14 +2,15 @@ import { WEEKDAYS, fmtDay } from '../../lib/rules.ts';
 import { weeklyFor, timeOffFor } from '../../lib/bookings.ts';
 import { db } from '../../lib/server.ts';
 import { saveHours, addDayOff, removeDayOff } from '../staff/actions.ts';
+import Submit from './Submit.tsx';
 
 const hhmm = (min: number) => `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 
 /** Weekly hours and days off. Used by caregivers for themselves and by managers for anyone. */
 export default async function Availability({ staffId, today }: { staffId: number; today: string }) {
   const database = await db();
-  const weekly = new Map((await weeklyFor(database, staffId)).map((w) => [w.weekday, w]));
-  const off = await timeOffFor(database, staffId, today);
+  const [hours, off] = await Promise.all([weeklyFor(database, staffId), timeOffFor(database, staffId, today)]);
+  const weekly = new Map(hours.map((w) => [w.weekday, w]));
   return (
     <>
       <h2>Weekly hours</h2>
@@ -31,7 +32,7 @@ export default async function Availability({ staffId, today }: { staffId: number
             })}
           </tbody>
         </table>
-        <p><button>Save hours</button></p>
+        <p><Submit>Save hours</Submit></p>
       </form>
 
       <h2>Days off</h2>
@@ -39,13 +40,13 @@ export default async function Availability({ staffId, today }: { staffId: number
         <form action={addDayOff} className="row">
           <input type="hidden" name="staffId" value={staffId} />
           <input type="date" name="day" min={today} required aria-label="Day off" style={{ width: 'auto' }} />
-          <button>Add day off</button>
+          <Submit>Add day off</Submit>
         </form>
         {off.map(({ day }) => (
           <form action={removeDayOff} className="row" key={day} style={{ marginTop: 8 }}>
             <input type="hidden" name="staffId" value={staffId} />
             <input type="hidden" name="day" value={day} />
-            <span>{fmtDay(day)}</span><button className="ghost small">Remove</button>
+            <span>{fmtDay(day)}</span><Submit className="ghost small">Remove</Submit>
           </form>
         ))}
       </div>

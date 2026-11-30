@@ -277,3 +277,34 @@ test('a refusal raised in the database arrives as a UserError with only its mess
     (e) => e instanceof UserError && e.message === 'This booking already has enough caregivers.');
   await assert.rejects(db.query('select 1 / 0'), (e) => !(e instanceof UserError) && /division by zero/.test((e as Error).message));
 });
+
+const counting = (inner: Db) => {
+  let n = 0;
+  return { db: { ...inner, query: (sql: string, params?: unknown[]) => { n++; return inner.query(sql, params); } } as Db, count: () => n };
+};
+
+test('the day roster is one database call however many caregivers there are', async () => {
+  const { id } = await b.createBooking(db, input(), now);
+  await b.acceptBooking(db, id, asha);
+  const c = counting(db);
+  const roster = await b.dayRoster(c.db, DAY);
+  assert.equal(c.count(), 1);
+  assert.deepEqual(roster.find((s) => s.id === asha)!.bookings.map((x) => x.id), [id]);
+  assert.deepEqual(roster.find((s) => s.id === bina)!.bookings, []);
+});
+
+test('a caregiver’s open requests are one database call however many requests there are', async () => {
+  await b.createBooking(db, input(), now);
+  await b.createBooking(db, input({ start: 19 * 60, phone: '9876543211' }), now);
+  const c = counting(db);
+  const open = await b.openRequestsFor(c.db, asha, now);
+  assert.equal(c.count(), 1);
+  assert.equal(open.length, 2);
+  assert.ok(open.every((r) => r.location === ''));
+});
+
+test('refusing to deactivate a booked caregiver names the dates to reassign', async () => {
+  const { id } = await b.createBooking(db, input(), now);
+  await b.acceptBooking(db, id, asha);
+  await assert.rejects(b.setStaffActive(db, asha, false, now), /Wed, 2 Dec, 2026/);
+});

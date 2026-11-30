@@ -3,6 +3,8 @@ import { STATUS_LABEL, fmtDay, fmtTime, staffNeeded } from '../../lib/rules.ts';
 import type { Booking } from '../../lib/bookings.ts';
 import type { User } from '../../lib/auth.ts';
 import { signOut } from '../staff/actions.ts';
+import Flash from './Flash.tsx';
+import Submit from './Submit.tsx';
 
 export const Tag = ({ status }: { status: string }) => <span className={`tag s-${status}`}>{STATUS_LABEL[status]}</span>;
 
@@ -14,14 +16,17 @@ export const when = (b: { day: string; start_min: number; end_min: number }) =>
 
 export function TeamNav({ user }: { user: User }) {
   return (
+    <>
     <nav className="bar">
       <strong>TLC {user.role === 'manager' ? 'Manager' : 'Caregiver'}</strong>
       {user.role === 'manager' && (<><Link href="/admin">Calendar</Link><Link href="/admin/team">Team</Link></>)}
       {user.role === 'staff' && <Link href="/staff">Schedule</Link>}
       <Link href="/staff/password">Password</Link>
       <span className="muted">{user.name}</span>
-      <form action={signOut}><button className="ghost small">Sign out</button></form>
+      <form action={signOut}><Submit className="ghost small">Sign out</Submit></form>
     </nav>
+    <Flash />
+    </>
   );
 }
 

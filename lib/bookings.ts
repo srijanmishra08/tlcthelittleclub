@@ -5,6 +5,7 @@ import { hashIp } from './ip.ts';
 import {
   CHILDREN_PER_STAFF, SLOT_STEP, advanceFor, isCity, noticeOk, priceFor, staffNeeded, weekdayOf, isDay,
   type BookingInput, type City,
+  fmtDay,
 } from './rules.ts';
 import { TERMS_VERSION } from './terms.ts';
 
@@ -64,17 +65,16 @@ export const freeStaff = (db: Db, city: City, day: string, start: number, end: n
     [city, day, start, end, LIVE_STATUSES]);
 
 export async function dayRoster(db: Db, day: string) {
-  const staff = await db.query<Person & { city: City; start_min: number | null; end_min: number | null; off: boolean }>(
+  type Slot = { id: number; start_min: number; end_min: number; status: string };
+  return db.query<Person & { city: City; start_min: number | null; end_min: number | null; off: boolean; bookings: Slot[] }>(
     `select u.id, u.name, u.city, w.start_min, w.end_min,
-       exists (select 1 from time_off t where t.user_id = u.id and t.day = $1) as off
+       exists (select 1 from time_off t where t.user_id = u.id and t.day = $1) as off,
+       coalesce((select json_agg(json_build_object('id', b.id, 'start_min', b.start_min, 'end_min', b.end_min,
+                   'status', b.status) order by b.start_min)
+                 from assignments a join bookings b on b.id = a.booking_id
+                 where a.staff_id = u.id and b.day = $1 and b.status in ${LIVE}), '[]'::json) as bookings
      from users u left join weekly_availability w on w.user_id = u.id and w.weekday = $2
      where u.role = 'staff' and u.active order by u.city, u.name`, [day, weekdayOf(day)]);
-  return Promise.all(staff.map(async (s) => ({
-    ...s,
-    bookings: await db.query<{ id: number; start_min: number; end_min: number; status: string }>(
-      `select b.id, b.start_min, b.end_min, b.status from assignments a join bookings b on b.id = a.booking_id
-       where a.staff_id = $1 and b.day = $2 and b.status in ${LIVE} order by b.start_min`, [s.id, day]),
-  })));
 }
 
 export async function availableSlots(db: Db, q: { city: City; day: string; duration: number; children: number }, now: Now) {
@@ -149,12 +149,9 @@ export async function openRequestsFor(db: Db, staffId: number, now: Now): Promis
   const rows = await db.query<Booking>(
     `${SELECT_BOOKING} where b.status = 'requested' and b.day >= $2
        and not exists (select 1 from passes p where p.booking_id = b.id and p.staff_id = $1)
-     order by b.day, b.start_min`, [staffId, now.day]);
-  const open: Booking[] = [];
-  for (const r of rows) {
-    if ((await freeStaff(db, r.city, r.day, r.start_min, r.end_min)).some((s) => s.id === staffId)) open.push(withoutLocation(r));
-  }
-  return open;
+       and exists (select 1 from tlc_free_staff(b.city, b.day, b.start_min, b.end_min, $3) f where f.id = $1)
+     order by b.day, b.start_min`, [staffId, now.day, LIVE_STATUSES]);
+  return rows.map(withoutLocation);
 }
 
 /**
@@ -199,10 +196,15 @@ export const listStaff = (db: Db) =>
   db.query<Person & { email: string; active: boolean; city: City }>(
     `select id, name, email, active, city from users where role = 'staff' order by active desc, name`);
 
+const bookedMessage = (booked: Booking[]) =>
+  `Still booked on ${booked.map((x) => `#${x.id} (${fmtDay(x.day)})`).join(', ')}. ` +
+  'Open each one from the calendar and remove them first.';
+
 export async function setStaffActive(db: Db, staffId: number, active: boolean, now: Now) {
   if (!active) {
-    if ((await scheduleFor(db, staffId, now.day)).length) {
-      throw new UserError('This caregiver is booked on upcoming dates. Reassign those first.');
+    const booked = await scheduleFor(db, staffId, now.day);
+    if (booked.length) {
+      throw new UserError(bookedMessage(booked));
     }
     await db.query('delete from sessions where user_id = $1', [staffId]);
   }
@@ -211,8 +213,9 @@ export async function setStaffActive(db: Db, staffId: number, active: boolean, n
 
 export async function setStaffCity(db: Db, staffId: number, city: City, now: Now) {
   if (!isCity(city)) throw new UserError('Choose a city.');
-  if ((await scheduleFor(db, staffId, now.day)).length) {
-    throw new UserError('This caregiver is booked on upcoming dates. Reassign those first.');
+  const booked = await scheduleFor(db, staffId, now.day);
+  if (booked.length) {
+    throw new UserError(bookedMessage(booked));
   }
   await db.query(`update users set city = $2 where id = $1 and role = 'staff'`, [staffId, city]);
 }

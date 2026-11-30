@@ -21,10 +21,13 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
   const last = addDays(`${shiftMonth(month, 1)}-01`, -1);
 
   const database = await db();
-  const inMonth = await bookingsBetween(database, first, last);
-  const onDay = await bookingsBetween(database, selected, selected);
-  const roster = await dayRoster(database, selected);
-  const live = (await bookingsWithStatus(database, ['requested', 'staff_accepted', 'manager_accepted', 'confirmed']))
+  const [inMonth, onDay, roster, liveAll] = await Promise.all([
+    bookingsBetween(database, first, last),
+    bookingsBetween(database, selected, selected),
+    dayRoster(database, selected),
+    bookingsWithStatus(database, ['requested', 'staff_accepted', 'manager_accepted', 'confirmed']),
+  ]);
+  const live = liveAll
     .filter((b) => b.day >= today);
   const needsApproval = live.filter((b) => b.status === 'staff_accepted');
   const needsPayment = live.filter((b) => b.status === 'manager_accepted');

@@ -4,14 +4,14 @@ import { db, requireUser } from '../../lib/server.ts';
 import Availability from '../ui/Availability.tsx';
 import { BookingLine, ErrorNote, TeamNav } from '../ui/parts.tsx';
 import { accept, pass } from './actions.ts';
+import Submit from '../ui/Submit.tsx';
 
 export default async function Staff({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const user = await requireUser('staff');
   const { error } = await searchParams;
   const database = await db();
   const now = istNow();
-  const open = await openRequestsFor(database, user.id, now);
-  const mine = await scheduleFor(database, user.id, now.day);
+  const [open, mine] = await Promise.all([openRequestsFor(database, user.id, now), scheduleFor(database, user.id, now.day)]);
   return (
     <>
       <TeamNav user={user} />
@@ -21,8 +21,8 @@ export default async function Staff({ searchParams }: { searchParams: Promise<{ 
         {!open.length && <p className="muted">Nothing waiting for you.</p>}
         {open.map((b) => (
           <BookingLine b={b} key={b.id}>
-            <form action={accept}><input type="hidden" name="bookingId" value={b.id} /><button>Accept</button></form>
-            <form action={pass}><input type="hidden" name="bookingId" value={b.id} /><button className="ghost">Can’t take it</button></form>
+            <form action={accept}><input type="hidden" name="bookingId" value={b.id} /><Submit>Accept</Submit></form>
+            <form action={pass}><input type="hidden" name="bookingId" value={b.id} /><Submit className="ghost">Can’t take it</Submit></form>
           </BookingLine>
         ))}
         <h2>My schedule</h2>

@@ -1,5 +1,6 @@
 import { signIn } from '../actions.ts';
 import { ErrorNote } from '../../ui/parts.tsx';
+import Submit from '../../ui/Submit.tsx';
 
 export default async function Login({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const { error } = await searchParams;
@@ -10,7 +11,7 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
       <form action={signIn} className="card">
         <div className="field"><label htmlFor="email">Email</label><input id="email" name="email" type="email" autoComplete="username" required /></div>
         <div className="field"><label htmlFor="password">Password</label><input id="password" name="password" type="password" autoComplete="current-password" required /></div>
-        <button>Sign in</button>
+        <Submit>Sign in</Submit>
       </form>
     </main>
   );
