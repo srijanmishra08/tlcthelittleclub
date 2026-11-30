@@ -3,7 +3,7 @@ import type { Db } from './db.ts';
 import { UserError } from './errors.ts';
 import { hashIp } from './ip.ts';
 import {
-  CHILDREN_PER_STAFF, SLOT_STEP, advanceFor, isCity, noticeOk, priceFor, staffNeeded, weekdayOf, isDay,
+  CHILDREN_PER_STAFF, SLOT_STEP, advanceFor, dayPriceFor, daysBetween, isCity, noticeOk, priceFor, staffNeeded, weekdayOf, isDay,
   type BookingInput, type City,
   fmtDay,
 } from './rules.ts';
@@ -12,7 +12,7 @@ import { TERMS_VERSION } from './terms.ts';
 type Now = { day: string; min: number };
 export type Person = { id: number; name: string };
 export type Booking = {
-  id: number; token: string; status: string; event_type: string; city: City; location: string; child_names: string;
+  id: number; token: string; status: string; service_type: string; end_day: string | null; event_type: string; city: City; location: string; child_names: string;
   /** Timestamps are ISO 8601 text on every backend (see lib/db.ts). */
   terms_version: string; consent_at: string;
   day: string; start_min: number; end_min: number; child_ages: number[]; parent_name: string; phone: string;
@@ -51,7 +51,7 @@ export async function addTimeOff(db: Db, staffId: number, day: string) {
   if (!isDay(day)) throw new UserError('Choose a date.');
   const booked = await db.query(
     `select 1 from assignments a join bookings b on b.id = a.booking_id
-     where a.staff_id = $1 and b.day = $2 and b.status in ${LIVE}`, [staffId, day]);
+     where a.staff_id = $1 and $2 between b.day and coalesce(b.end_day, b.day) and b.status in ${LIVE}`, [staffId, day]);
   if (booked.length) throw new UserError('Already booked that day. A manager needs to reassign that booking first.');
   await db.query('insert into time_off (user_id, day) values ($1,$2) on conflict do nothing', [staffId, day]);
 }
@@ -60,9 +60,9 @@ export const removeTimeOff = (db: Db, staffId: number, day: string) =>
   db.query('delete from time_off where user_id = $1 and day = $2', [staffId, day]);
 
 /** Defined once, in lib/schema.ts, where acceptBooking's check uses it too. */
-export const freeStaff = (db: Db, city: City, day: string, start: number, end: number) =>
-  db.query<Person>('select id, name from tlc_free_staff($1, $2, $3, $4, $5) order by name',
-    [city, day, start, end, LIVE_STATUSES]);
+export const freeStaff = (db: Db, city: City, day: string, start: number, end: number, endDay = day) =>
+  db.query<Person>('select id, name from tlc_free_staff_range($1, $2, $3, $4, $5, $6) order by name',
+    [city, day, endDay, start, end, LIVE_STATUSES]);
 
 export async function dayRoster(db: Db, day: string) {
   type Slot = { id: number; start_min: number; end_min: number; status: string };
@@ -72,7 +72,7 @@ export async function dayRoster(db: Db, day: string) {
        coalesce((select json_agg(json_build_object('id', b.id, 'start_min', b.start_min, 'end_min', b.end_min,
                    'status', b.status) order by b.start_min)
                  from assignments a join bookings b on b.id = a.booking_id
-                 where a.staff_id = u.id and b.day = $1 and b.status in ${LIVE}), '[]'::json) as bookings
+                 where a.staff_id = u.id and $1 between b.day and coalesce(b.end_day, b.day) and b.status in ${LIVE}), '[]'::json) as bookings
      from users u left join weekly_availability w on w.user_id = u.id and w.weekday = $2
      where u.role = 'staff' and u.active order by u.city, u.name`, [day, weekdayOf(day)]);
 }
@@ -96,20 +96,25 @@ export async function createBooking(
   }
   const end = input.start + input.duration;
   const children = input.childAges.length;
-  if (end > 1440 || (await freeStaff(db, input.city, input.day, input.start, end)).length < staffNeeded(children)) {
-    throw new UserError('That time is no longer available. Please pick another.');
+  const byDay = input.serviceType === 'day';
+  if (end > 1440 || (await freeStaff(db, input.city, input.day, input.start, end, input.endDay)).length < staffNeeded(children)) {
+    throw new UserError(byDay
+      ? 'No caregiver is free for those hours on every one of those days. Try other dates or hours.'
+      : 'That time is no longer available. Please pick another.');
   }
-  const total = priceFor(input.city, input.duration, children);
+  const total = byDay
+    ? dayPriceFor(input.city, daysBetween(input.day, input.endDay), children)
+    : priceFor(input.city, input.duration, children);
   const token = randomBytes(24).toString('base64url');
   const client = hashIp(ip);
   await db.query(`delete from booking_requests where at <= now() - interval '1 hour'`);
   // Counts the limits per phone and per address under advisory locks, then inserts (lib/schema.ts).
   const [{ id }] = await db.query<{ id: number }>(
-    `select tlc_create_booking($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23) as id`,
+    `select tlc_create_booking($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25) as id`,
     [token, input.location, input.day, input.start, end, input.childAges, input.parentName, input.phone, input.email,
       input.emergencyName, input.emergencyPhone, input.address, input.notes, total, advanceFor(total),
       input.childNames, TERMS_VERSION, input.city, input.eventType,
-      client, now.day, MAX_OPEN_PER_PHONE, MAX_REQUESTS_PER_IP_PER_HOUR]);
+      client, now.day, MAX_OPEN_PER_PHONE, MAX_REQUESTS_PER_IP_PER_HOUR, input.endDay, input.serviceType]);
   return { id, token };
 }
 
@@ -120,7 +125,7 @@ export const getByToken = async (db: Db, token: string) =>
   (await db.query<Booking>(`${SELECT_BOOKING} where b.token = $1`, [token]))[0] ?? null;
 
 export const bookingsBetween = (db: Db, from: string, to: string) =>
-  db.query<Booking>(`${SELECT_BOOKING} where b.day between $1 and $2 order by b.day, b.start_min`, [from, to]);
+  db.query<Booking>(`${SELECT_BOOKING} where b.day <= $2 and coalesce(b.end_day, b.day) >= $1 order by b.day, b.start_min`, [from, to]);
 
 export const bookingsWithStatus = (db: Db, statuses: string[]) =>
   db.query<Booking>(`${SELECT_BOOKING} where b.status = any($1) order by b.day, b.start_min`, [statuses]);
@@ -132,7 +137,7 @@ const withoutLocation = (b: Booking): Booking => ({ ...b, location: '' });
 export const scheduleFor = async (db: Db, staffId: number, fromDay: string) =>
   (await db.query<Booking>(
     `${SELECT_BOOKING} join assignments mine on mine.booking_id = b.id
-     where mine.staff_id = $1 and b.day >= $2 and b.status in ${LIVE} order by b.day, b.start_min`, [staffId, fromDay]))
+     where mine.staff_id = $1 and coalesce(b.end_day, b.day) >= $2 and b.status in ${LIVE} order by b.day, b.start_min`, [staffId, fromDay]))
     .map((b) => (b.status === 'confirmed' ? b : withoutLocation(b)));
 
 export const assignedStaff = (db: Db, bookingId: number) =>
@@ -149,7 +154,8 @@ export async function openRequestsFor(db: Db, staffId: number, now: Now): Promis
   const rows = await db.query<Booking>(
     `${SELECT_BOOKING} where b.status = 'requested' and b.day >= $2
        and not exists (select 1 from passes p where p.booking_id = b.id and p.staff_id = $1)
-       and exists (select 1 from tlc_free_staff(b.city, b.day, b.start_min, b.end_min, $3) f where f.id = $1)
+       and exists (select 1 from tlc_free_staff_range(b.city, b.day, coalesce(b.end_day, b.day), b.start_min, b.end_min, $3) f
+                   where f.id = $1)
      order by b.day, b.start_min`, [staffId, now.day, LIVE_STATUSES]);
   return rows.map(withoutLocation);
 }

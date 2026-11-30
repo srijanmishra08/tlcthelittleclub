@@ -2,23 +2,35 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   priceFor, advanceFor, staffNeeded, istNow, weekdayOf, fmtTime, addDays,
-  noticeOk, parseBookingInput, parseWeekly, CITIES, hasPricing, EVENT_TYPES,
+  noticeOk, parseBookingInput, parseWeekly, CITIES, hasPricing, EVENT_TYPES, DURATIONS, dayPriceFor, daysBetween, MAX_BOOKING_DAYS,
 } from '../lib/rules.ts';
 
 const now = { day: '2026-11-30', min: 10 * 60 };
 
 const good = {
-  eventType: 'Wedding or function', city: 'Raipur', location: 'Test Cafe, Civil Lines', childNames: 'Mira, Kabir', day: '2026-12-02', start: String(19 * 60), duration: '90', childAges: '3, 6',
+  serviceType: 'hourly', eventType: 'Wedding or function', city: 'Raipur', location: 'Test Cafe, Civil Lines', childNames: 'Mira, Kabir', day: '2026-12-02', start: String(19 * 60), duration: '120', childAges: '3, 6',
   parentName: 'Ananya Sahu', phone: '98765 43210', email: 'a@example.com',
   emergencyName: 'Ravi', emergencyPhone: '9123456780', address: '', notes: '', consent: 'on',
 };
 
-test('price follows published package rates per child', () => {
-  assert.equal(priceFor('Raipur', 60, 1), 499);
-  assert.equal(priceFor('Raipur', 90, 1), 699);
+test('hourly price per child for one to five hours', () => {
+  assert.deepEqual(DURATIONS, [60, 120, 180, 240, 300]);
+  assert.deepEqual(DURATIONS.map((d) => priceFor('Raipur', d, 1)), [499, 899, 1399, 1899, 2399]);
   assert.equal(priceFor('Raipur', 120, 2), 1798);
-  assert.equal(priceFor('Raipur', 150, 1), 1149);
-  assert.equal(priceFor('Raipur', 180, 1), 1399);
+});
+
+test('day service: 3000 for one day, 2700 a day for two or more, per child', () => {
+  assert.equal(dayPriceFor('Raipur', 1, 1), 3000);
+  assert.equal(dayPriceFor('Raipur', 2, 1), 5400);
+  assert.equal(dayPriceFor('Raipur', 20, 2), 108000);
+  assert.throws(() => dayPriceFor('Raipur', 21, 1));
+  assert.throws(() => dayPriceFor('Delhi', 1, 1), /Delhi/);
+  assert.equal(MAX_BOOKING_DAYS, 20);
+});
+
+test('days are counted inclusively', () => {
+  assert.equal(daysBetween('2026-12-02', '2026-12-02'), 1);
+  assert.equal(daysBetween('2026-12-30', '2027-01-02'), 4);
 });
 
 test('price rejects a duration that is not sold', () => {
@@ -85,7 +97,9 @@ test('a complete request parses into typed values', () => {
   assert.equal(r.value.location, 'Test Cafe, Civil Lines');
   assert.equal(r.value.childNames, 'Mira, Kabir');
   assert.equal(r.value.start, 1140);
-  assert.equal(r.value.duration, 90);
+  assert.equal(r.value.duration, 120);
+  assert.equal(r.value.serviceType, 'hourly');
+  assert.equal(r.value.endDay, '2026-12-02');
   assert.deepEqual(r.value.childAges, [3, 6]);
   assert.equal(r.value.phone, '9876543210');
 });
@@ -105,7 +119,7 @@ test('phone accepts +91 prefix', () => {
 for (const [field, value] of [
   ['parentName', ''], ['phone', '12345'], ['email', 'nope'], ['childAges', '1'], ['childAges', '9'],
   ['childAges', ''], ['childAges', '3,3,3,3,3,3,3'], ['day', '2026-02-30'], ['day', 'soon'],
-  ['duration', '45'], ['start', '1141'], ['eventType', ''], ['eventType', 'Rave'], ['city', ''], ['city', 'Mumbai'], ['location', ''], ['childNames', ''], ['location', 'x'.repeat(301)], ['emergencyPhone', ''],
+  ['duration', '90'], ['serviceType', ''], ['start', '1141'], ['eventType', ''], ['eventType', 'Rave'], ['city', ''], ['city', 'Mumbai'], ['location', ''], ['childNames', ''], ['location', 'x'.repeat(301)], ['emergencyPhone', ''],
   ['emergencyName', ''], ['consent', ''], ['notes', 'x'.repeat(1001)],
 ] as const) {
   test(`rejects bad ${field}: ${value.slice(0, 20) || '(empty)'}`, () => {
@@ -125,4 +139,27 @@ test('weekly hours form: blank days skipped, midnight end means end of day', () 
 
 test('weekly hours form: a day with only one time is an error', () => {
   assert.throws(() => parseWeekly((k) => (k === 'from2' ? '10:00' : '')), /Tuesday/);
+});
+
+const dayForm = { ...good, serviceType: 'day', day: '2026-12-02', toDay: '2026-12-04', start: String(600), dayEnd: String(1080), duration: '' };
+
+test('a day request keeps its dates and daily hours', () => {
+  const r = parseBookingInput(dayForm);
+  assert.ok(r.ok);
+  assert.deepEqual([r.value.serviceType, r.value.day, r.value.endDay, r.value.start, r.value.duration], ['day', '2026-12-02', '2026-12-04', 600, 480]);
+});
+
+for (const [field, over] of [
+  ['serviceType', { serviceType: 'weekly' }], ['toDay', { toDay: '' }], ['toDay', { toDay: '2026-12-01' }],
+  ['toDay', { toDay: '2026-12-22' }], ['dayEnd', { dayEnd: '600' }], ['dayEnd', { dayEnd: '' }], ['dayEnd', { dayEnd: '1081' }],
+] as const) {
+  test(`day request rejects bad ${field}: ${JSON.stringify(over)}`, () => {
+    const r = parseBookingInput({ ...dayForm, ...over });
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.ok(r.errors[field], `no error for ${field}`);
+  });
+}
+
+test('twenty days is allowed', () => {
+  assert.ok(parseBookingInput({ ...dayForm, toDay: '2026-12-21' }).ok);
 });

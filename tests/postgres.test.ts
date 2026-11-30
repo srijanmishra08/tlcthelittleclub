@@ -78,8 +78,8 @@ test('a booking goes from request to confirmed, and a login makes a session', as
   const asha = await createUser(db, { name: 'Asha', email: 'asha@example.com', password: 'test-password-1', role: 'staff' });
   await b.setWeekly(db, asha, [{ weekday: 3, start: 17 * 60, end: 22 * 60 }]);
   const { id, token } = await b.createBooking(db, {
-    eventType: 'Kitty party', city: 'Raipur', location: 'Test Cafe', childNames: 'Mira, Kabir', day: '2026-12-02',
-    start: 18 * 60, duration: 90, childAges: [3, 5], parentName: 'Ananya', phone: '9876543210', email: '',
+    serviceType: 'hourly', endDay: '2026-12-02', eventType: 'Kitty party', city: 'Raipur', location: 'Test Cafe', childNames: 'Mira, Kabir', day: '2026-12-02',
+    start: 18 * 60, duration: 120, childAges: [3, 5], parentName: 'Ananya', phone: '9876543210', email: '',
     emergencyName: 'Ravi', emergencyPhone: '9123456780', address: '', notes: '',
   }, now);
   await b.acceptBooking(db, id, asha);
@@ -87,7 +87,7 @@ test('a booking goes from request to confirmed, and a login makes a session', as
   await b.markPaid(db, id, manager);
 
   const row = (await b.getByToken(db, token))!;
-  assert.deepEqual([row.status, row.child_ages, row.assigned, row.total], ['confirmed', [3, 5], 1, 1398]);
+  assert.deepEqual([row.status, row.child_ages, row.assigned, row.total], ['confirmed', [3, 5], 1, 1798]);
   assert.equal(typeof row.created_at, 'string');
   assert.ok(Math.abs(new Date(row.created_at).getTime() - Date.now()) < 60_000);
   assert.deepEqual((await b.bookingsWithStatus(db, ['confirmed', 'completed'])).map((x) => x.id), [id]);

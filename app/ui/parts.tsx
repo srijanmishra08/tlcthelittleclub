@@ -11,8 +11,12 @@ export const Tag = ({ status }: { status: string }) => <span className={`tag s-$
 export const ErrorNote = ({ message }: { message?: string }) =>
   message ? <p className="alert" role="alert">{message}</p> : null;
 
-export const when = (b: { day: string; start_min: number; end_min: number }) =>
-  `${fmtDay(b.day)}, ${fmtTime(b.start_min)} – ${fmtTime(b.end_min)}`;
+export const when = (b: { day: string; end_day?: string | null; start_min: number; end_min: number }) => {
+  const hours = `${fmtTime(b.start_min)} – ${fmtTime(b.end_min)}`;
+  return b.end_day && b.end_day !== b.day
+    ? `${fmtDay(b.day)} to ${fmtDay(b.end_day)}, daily ${hours}`
+    : `${fmtDay(b.day)}, ${hours}`;
+};
 
 export function TeamNav({ user }: { user: User }) {
   return (
@@ -37,7 +41,7 @@ export function BookingLine({ b, children }: { b: Booking; children?: React.Reac
       <div>
         <strong>{when(b)}</strong> <Tag status={b.status} />
         <div className="muted">
-          {b.event_type} · {b.city} · {b.location && `${b.location} · `}{b.child_ages.length} child(ren), age {b.child_ages.join(', ')} · caregivers {b.assigned}/{need}
+          {b.service_type === 'day' && 'Day service · '}{b.event_type} · {b.city} · {b.location && `${b.location} · `}{b.child_ages.length} child(ren), age {b.child_ages.join(', ')} · caregivers {b.assigned}/{need}
         </div>
       </div>
       <div className="row">{children}</div>

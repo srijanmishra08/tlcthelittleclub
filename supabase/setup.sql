@@ -82,6 +82,9 @@ create table if not exists booking_events (
 alter table users add column if not exists city text not null default 'Raipur';
 alter table bookings add column if not exists city text not null default 'Raipur';
 alter table bookings add column if not exists event_type text not null default 'Other';
+-- Day service: end_day is the last date (the same hours every day); null means just the start date.
+alter table bookings add column if not exists end_day text;
+alter table bookings add column if not exists service_type text not null default 'hourly';
 alter table users add column if not exists deleted boolean not null default false;
 alter table login_attempts add column if not exists client text not null default '';
 alter table users enable row level security;
@@ -116,18 +119,30 @@ end $$;
 
 -- Caregivers of a city who work at that time on that day, are not off, and are not on another
 -- live booking that overlaps it. The one definition, used by the app and by the functions below.
+create or replace function tlc_free_staff_range(
+  p_city text, p_day text, p_end_day text, p_start int, p_end int, p_live text[])
+returns table (id int, name text)
+language sql stable set search_path = public as $$
+  with dates as (select to_char(d, 'YYYY-MM-DD') as day, extract(dow from d)::int as dow
+                 from generate_series(p_day::date, p_end_day::date, interval '1 day') as d)
+  select u.id, u.name from users u
+  where u.role = 'staff' and u.active and u.city = p_city
+    and not exists (select 1 from dates d where not exists (
+      select 1 from weekly_availability w where w.user_id = u.id and w.weekday = d.dow
+        and w.start_min <= p_start and w.end_min >= p_end))
+    and not exists (select 1 from time_off t where t.user_id = u.id and t.day between p_day and p_end_day)
+    and not exists (
+      select 1 from assignments a join bookings b on b.id = a.booking_id
+      where a.staff_id = u.id and b.status = any(p_live)
+        and b.day <= p_end_day and coalesce(b.end_day, b.day) >= p_day
+        and b.start_min < p_end and b.end_min > p_start)
+  order by u.name
+$$;
+
 create or replace function tlc_free_staff(p_city text, p_day text, p_start int, p_end int, p_live text[])
 returns table (id int, name text)
 language sql stable set search_path = public as $$
-  select u.id, u.name from users u
-  join weekly_availability w on w.user_id = u.id and w.weekday = extract(dow from p_day::date)::int
-    and w.start_min <= p_start and w.end_min >= p_end
-  where u.role = 'staff' and u.active and u.city = p_city
-    and not exists (select 1 from time_off t where t.user_id = u.id and t.day = p_day)
-    and not exists (
-      select 1 from assignments a join bookings b on b.id = a.booking_id
-      where a.staff_id = u.id and b.day = p_day and b.status = any(p_live) and b.start_min < p_end and b.end_min > p_start)
-  order by u.name
+  select * from tlc_free_staff_range(p_city, p_day, p_day, p_start, p_end, p_live)
 $$;
 
 -- Replaces a caregiver's weekly hours. Returns how many days were saved.
@@ -147,7 +162,8 @@ create or replace function tlc_create_booking(
   p_token text, p_location text, p_day text, p_start int, p_end int, p_child_ages int[], p_parent_name text,
   p_phone text, p_email text, p_emergency_name text, p_emergency_phone text, p_address text, p_notes text,
   p_total int, p_advance int, p_child_names text, p_terms_version text, p_city text, p_event_type text,
-  p_client text, p_today text, p_max_open_per_phone int, p_max_requests_per_hour int)
+  p_client text, p_today text, p_max_open_per_phone int, p_max_requests_per_hour int,
+  p_end_day text, p_service_type text)
 returns int language plpgsql set search_path = public as $$
 declare
   n int;
@@ -163,15 +179,16 @@ begin
     end if;
   end if;
   select count(*)::int into n from bookings
-    where phone = p_phone and day >= p_today and status in ('requested','staff_accepted');
+    where phone = p_phone and coalesce(end_day, day) >= p_today and status in ('requested','staff_accepted');
   if n >= p_max_open_per_phone then
     raise exception 'USER:%', 'You already have open requests with us. We will be in touch.';
   end if;
   insert into bookings (token, location, day, start_min, end_min, child_ages, parent_name, phone, email,
-      emergency_name, emergency_phone, address, notes, total, advance, child_names, terms_version, city, event_type)
+      emergency_name, emergency_phone, address, notes, total, advance, child_names, terms_version, city, event_type,
+      end_day, service_type)
     values (p_token, p_location, p_day, p_start, p_end, p_child_ages, p_parent_name, p_phone, p_email,
       p_emergency_name, p_emergency_phone, p_address, p_notes, p_total, p_advance, p_child_names, p_terms_version,
-      p_city, p_event_type)
+      p_city, p_event_type, p_end_day, p_service_type)
     returning id into new_id;
   insert into booking_events (booking_id, actor_id, action) values (new_id, null, 'requested');
   if p_client <> '' then
@@ -179,6 +196,19 @@ begin
   end if;
   return new_id;
 end $$;
+
+-- The earlier signature, kept while an older deployment may still be running.
+create or replace function tlc_create_booking(
+  p_token text, p_location text, p_day text, p_start int, p_end int, p_child_ages int[], p_parent_name text,
+  p_phone text, p_email text, p_emergency_name text, p_emergency_phone text, p_address text, p_notes text,
+  p_total int, p_advance int, p_child_names text, p_terms_version text, p_city text, p_event_type text,
+  p_client text, p_today text, p_max_open_per_phone int, p_max_requests_per_hour int)
+returns int language sql set search_path = public as $$
+  select tlc_create_booking(p_token, p_location, p_day, p_start, p_end, p_child_ages, p_parent_name, p_phone,
+    p_email, p_emergency_name, p_emergency_phone, p_address, p_notes, p_total, p_advance, p_child_names,
+    p_terms_version, p_city, p_event_type, p_client, p_today, p_max_open_per_phone, p_max_requests_per_hour,
+    p_day, 'hourly')
+$$;
 
 -- Puts a caregiver on a booking. Caregivers accept for themselves while it is still a request; a
 -- manager (p_actor differs) may also fill a gap while it is live. Returns the booking's status.
@@ -199,7 +229,7 @@ begin
   if (select count(*) from assignments where booking_id = p_booking) >= need then
     raise exception 'USER:%', 'This booking already has enough caregivers.';
   end if;
-  if not exists (select 1 from tlc_free_staff(bk.city, bk.day, bk.start_min, bk.end_min, p_live) f where f.id = p_staff) then
+  if not exists (select 1 from tlc_free_staff_range(bk.city, bk.day, coalesce(bk.end_day, bk.day), bk.start_min, bk.end_min, p_live) f where f.id = p_staff) then
     raise exception 'USER:%', 'That caregiver is not free at this time.';
   end if;
   insert into assignments (booking_id, staff_id) values (p_booking, p_staff);
@@ -244,7 +274,7 @@ begin
   if not found then raise exception 'USER:%', 'That caregiver no longer exists.'; end if;
   for bk in
     select b.id, b.day, b.status from assignments a join bookings b on b.id = a.booking_id
-    where a.staff_id = p_staff and b.day >= p_today and b.status = any(p_live)
+    where a.staff_id = p_staff and coalesce(b.end_day, b.day) >= p_today and b.status = any(p_live)
     order by b.day, b.start_min for update of b
   loop
     delete from assignments where booking_id = bk.id and staff_id = p_staff;
@@ -321,19 +351,19 @@ begin
   return true;
 end $$;
 
-revoke execute on function tlc_sql(text), tlc_free_staff(text, text, int, int, text[]), tlc_set_weekly(int, int[], int[], int[]), tlc_create_booking(text, text, text, int, int, int[], text, text, text, text, text, text, text, int, int, text, text, text, text, text, text, int, int), tlc_accept_booking(int, int, int, int, text[]), tlc_unassign(int, int, int, text[]), tlc_transition(int, int, text[], text, text, int), tlc_reserve_attempt(text, text, int, int), tlc_change_password(int, text, text, text, text), tlc_delete_staff(int, int, text, text[]) from public;
+revoke execute on function tlc_sql(text), tlc_free_staff(text, text, int, int, text[]), tlc_free_staff_range(text, text, text, int, int, text[]), tlc_create_booking(text, text, text, int, int, int[], text, text, text, text, text, text, text, int, int, text, text, text, text, text, text, int, int, text, text), tlc_set_weekly(int, int[], int[], int[]), tlc_create_booking(text, text, text, int, int, int[], text, text, text, text, text, text, text, int, int, text, text, text, text, text, text, int, int), tlc_accept_booking(int, int, int, int, text[]), tlc_unassign(int, int, int, text[]), tlc_transition(int, int, text[], text, text, int), tlc_reserve_attempt(text, text, int, int), tlc_change_password(int, text, text, text, text), tlc_delete_staff(int, int, text, text[]) from public;
 -- Supabase grants new functions to its API roles by default: take them back from the publishable
 -- key's roles, and give the secret key's role what tlc_sql calls. Skipped where the roles do not exist.
 do $$
 begin
   if exists (select from pg_roles where rolname = 'anon') then
-    revoke execute on function tlc_sql(text), tlc_free_staff(text, text, int, int, text[]), tlc_set_weekly(int, int[], int[], int[]), tlc_create_booking(text, text, text, int, int, int[], text, text, text, text, text, text, text, int, int, text, text, text, text, text, text, int, int), tlc_accept_booking(int, int, int, int, text[]), tlc_unassign(int, int, int, text[]), tlc_transition(int, int, text[], text, text, int), tlc_reserve_attempt(text, text, int, int), tlc_change_password(int, text, text, text, text), tlc_delete_staff(int, int, text, text[]) from anon;
+    revoke execute on function tlc_sql(text), tlc_free_staff(text, text, int, int, text[]), tlc_free_staff_range(text, text, text, int, int, text[]), tlc_create_booking(text, text, text, int, int, int[], text, text, text, text, text, text, text, int, int, text, text, text, text, text, text, int, int, text, text), tlc_set_weekly(int, int[], int[], int[]), tlc_create_booking(text, text, text, int, int, int[], text, text, text, text, text, text, text, int, int, text, text, text, text, text, text, int, int), tlc_accept_booking(int, int, int, int, text[]), tlc_unassign(int, int, int, text[]), tlc_transition(int, int, text[], text, text, int), tlc_reserve_attempt(text, text, int, int), tlc_change_password(int, text, text, text, text), tlc_delete_staff(int, int, text, text[]) from anon;
   end if;
   if exists (select from pg_roles where rolname = 'authenticated') then
-    revoke execute on function tlc_sql(text), tlc_free_staff(text, text, int, int, text[]), tlc_set_weekly(int, int[], int[], int[]), tlc_create_booking(text, text, text, int, int, int[], text, text, text, text, text, text, text, int, int, text, text, text, text, text, text, int, int), tlc_accept_booking(int, int, int, int, text[]), tlc_unassign(int, int, int, text[]), tlc_transition(int, int, text[], text, text, int), tlc_reserve_attempt(text, text, int, int), tlc_change_password(int, text, text, text, text), tlc_delete_staff(int, int, text, text[]) from authenticated;
+    revoke execute on function tlc_sql(text), tlc_free_staff(text, text, int, int, text[]), tlc_free_staff_range(text, text, text, int, int, text[]), tlc_create_booking(text, text, text, int, int, int[], text, text, text, text, text, text, text, int, int, text, text, text, text, text, text, int, int, text, text), tlc_set_weekly(int, int[], int[], int[]), tlc_create_booking(text, text, text, int, int, int[], text, text, text, text, text, text, text, int, int, text, text, text, text, text, text, int, int), tlc_accept_booking(int, int, int, int, text[]), tlc_unassign(int, int, int, text[]), tlc_transition(int, int, text[], text, text, int), tlc_reserve_attempt(text, text, int, int), tlc_change_password(int, text, text, text, text), tlc_delete_staff(int, int, text, text[]) from authenticated;
   end if;
   if exists (select from pg_roles where rolname = 'service_role') then
-    grant execute on function tlc_sql(text), tlc_free_staff(text, text, int, int, text[]), tlc_set_weekly(int, int[], int[], int[]), tlc_create_booking(text, text, text, int, int, int[], text, text, text, text, text, text, text, int, int, text, text, text, text, text, text, int, int), tlc_accept_booking(int, int, int, int, text[]), tlc_unassign(int, int, int, text[]), tlc_transition(int, int, text[], text, text, int), tlc_reserve_attempt(text, text, int, int), tlc_change_password(int, text, text, text, text), tlc_delete_staff(int, int, text, text[]) to service_role;
+    grant execute on function tlc_sql(text), tlc_free_staff(text, text, int, int, text[]), tlc_free_staff_range(text, text, text, int, int, text[]), tlc_create_booking(text, text, text, int, int, int[], text, text, text, text, text, text, text, int, int, text, text, text, text, text, text, int, int, text, text), tlc_set_weekly(int, int[], int[], int[]), tlc_create_booking(text, text, text, int, int, int[], text, text, text, text, text, text, text, int, int, text, text, text, text, text, text, int, int), tlc_accept_booking(int, int, int, int, text[]), tlc_unassign(int, int, int, text[]), tlc_transition(int, int, text[], text, text, int), tlc_reserve_attempt(text, text, int, int), tlc_change_password(int, text, text, text, text), tlc_delete_staff(int, int, text, text[]) to service_role;
     -- The functions run as their caller, and newer Supabase projects no longer grant these by default.
     grant usage on schema public to service_role;
     grant select, insert, update, delete on all tables in schema public to service_role;
@@ -341,6 +371,6 @@ begin
   end if;
 end $$;
 delete from schema_version;
-insert into schema_version (hash) values ('29ec53bee09d51cccb4956b6e7b7326c2f787a481cd1cab134ba4f1274f89ed0');
+insert into schema_version (hash) values ('8e1ac13312e739fa7e15af3e455b5f6cbc7f987f83e17d86f9a5516ab7e063b0');
 notify pgrst, 'reload schema';
 commit;

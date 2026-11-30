@@ -28,7 +28,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
     bookingsWithStatus(database, ['requested', 'staff_accepted', 'manager_accepted', 'confirmed']),
   ]);
   const live = liveAll
-    .filter((b) => b.day >= today);
+    .filter((b) => (b.end_day ?? b.day) >= today);
   const needsApproval = live.filter((b) => b.status === 'staff_accepted');
   const needsPayment = live.filter((b) => b.status === 'manager_accepted');
   const needsStaff = live.filter((b) => b.assigned < staffNeeded(b.child_ages.length));
@@ -62,7 +62,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
           {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => <div className="head" key={d}>{d}</div>)}
           {Array.from({ length: (weekdayOf(first) + 6) % 7 }, (_, i) => <div key={`pad${i}`} />)}
           {days.map((d) => {
-            const list = inMonth.filter((b) => b.day === d && !['declined', 'cancelled'].includes(b.status));
+            const list = inMonth.filter((b) => b.day <= d && d <= (b.end_day ?? b.day) && !['declined', 'cancelled'].includes(b.status));
             return (
               <Link key={d} href={`/admin?day=${d}`} aria-label={`${fmtDay(d)}, ${list.length} bookings`}
                 className={`cell${d === selected ? ' selected' : ''}${d === today ? ' today' : ''}`}>

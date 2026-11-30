@@ -8,11 +8,21 @@ export const EVENT_TYPES = [
 export type EventType = (typeof EVENT_TYPES)[number];
 export const CITIES = ['Raipur', 'Delhi'] as const;
 export type City = (typeof CITIES)[number];
-export const DURATIONS = [60, 90, 120, 150, 180];
+/** Hourly packages, in minutes. */
+export const DURATIONS = [60, 120, 180, 240, 300];
+export const SERVICE_TYPES = ['hourly', 'day'] as const;
+export type ServiceType = (typeof SERVICE_TYPES)[number];
+export const MAX_BOOKING_DAYS = 20;
 
 // Rupees per child, by minutes. null: rates not announced yet, so the city cannot be booked.
 const RATES: Record<City, Record<number, number> | null> = {
-  Raipur: { 60: 499, 90: 699, 120: 899, 150: 1149, 180: 1399 },
+  Raipur: { 60: 499, 120: 899, 180: 1399, 240: 1899, 300: 2399 },
+  Delhi: null,
+};
+
+// Day service, rupees per child per day: one price for a single day, a lower one for two or more.
+const DAY_RATES: Record<City, { single: number; each: number } | null> = {
+  Raipur: { single: 3000, each: 2700 },
   Delhi: null,
 };
 
@@ -43,6 +53,12 @@ export function priceFor(city: City, duration: number, children: number): number
   return rate * children;
 }
 
+export function dayPriceFor(city: City, days: number, children: number): number {
+  const rate = DAY_RATES[city];
+  if (!rate || days < 1 || days > MAX_BOOKING_DAYS) throw new Error(`No ${city} day rate for ${days} days`);
+  return (days === 1 ? rate.single : rate.each * days) * children;
+}
+
 export const advanceFor = (total: number) => Math.ceil(total / 2);
 
 export const staffNeeded = (children: number) => Math.ceil(children / CHILDREN_PER_STAFF);
@@ -61,6 +77,9 @@ export function isDay(day: string): boolean {
 }
 
 export const weekdayOf = (day: string) => utc(day).getUTCDay();
+
+/** Days from `from` to `to`, counting both. */
+export const daysBetween = (from: string, to: string) => Math.round((utc(to).getTime() - utc(from).getTime()) / 86_400_000) + 1;
 
 export function addDays(day: string, n: number): string {
   const d = utc(day);
@@ -88,7 +107,7 @@ function phoneDigits(raw: string): string | null {
 }
 
 export type BookingInput = {
-  eventType: EventType; city: City; location: string; childNames: string; day: string; start: number; duration: number; childAges: number[];
+  serviceType: ServiceType; endDay: string; eventType: EventType; city: City; location: string; childNames: string; day: string; start: number; duration: number; childAges: number[];
   parentName: string; phone: string; email: string; emergencyName: string; emergencyPhone: string;
   address: string; notes: string;
 };
@@ -120,11 +139,28 @@ export function parseBookingInput(raw: Record<string, unknown>): ParseResult {
   const day = text('day');
   if (!isDay(day)) errors.day = 'Choose a date.';
 
-  const duration = Number(text('duration'));
-  if (!DURATIONS.includes(duration)) errors.duration = 'Choose a duration.';
+  const serviceType = text('serviceType');
+  if (!(SERVICE_TYPES as readonly string[]).includes(serviceType)) errors.serviceType = 'Choose hourly or day service.';
 
   const start = Number(text('start') || NaN);
   if (!Number.isInteger(start) || start < 0 || start >= 1440 || start % SLOT_STEP) errors.start = 'Choose a start time.';
+
+  // Hourly: one date and a package. Day: a date range and the same start and end time every day.
+  let endDay = day;
+  let duration = Number(text('duration'));
+  if (serviceType === 'day') {
+    endDay = text('toDay');
+    if (!isDay(endDay) || (isDay(day) && (endDay < day || daysBetween(day, endDay) > MAX_BOOKING_DAYS))) {
+      errors.toDay = `Choose a last date, at most ${MAX_BOOKING_DAYS} days in one booking.`;
+    }
+    const dayEnd = Number(text('dayEnd') || NaN);
+    if (!Number.isInteger(dayEnd) || dayEnd > 1440 || dayEnd % SLOT_STEP || !(dayEnd > start)) {
+      errors.dayEnd = 'Choose an end time after the start time.';
+    }
+    duration = dayEnd - start;
+  } else if (!DURATIONS.includes(duration)) {
+    errors.duration = 'Choose how many hours.';
+  }
 
   const childAges = text('childAges').split(/[,\s]+|and/).filter(Boolean).map(Number);
   if (!childAges.length || childAges.length > MAX_CHILDREN
@@ -153,7 +189,7 @@ export function parseBookingInput(raw: Record<string, unknown>): ParseResult {
   return {
     ok: true,
     value: {
-      eventType: eventType as EventType, city: city as City, location, childNames, day, start, duration, childAges, parentName, phone: phone!, email,
+      serviceType: serviceType as ServiceType, endDay, eventType: eventType as EventType, city: city as City, location, childNames, day, start, duration, childAges, parentName, phone: phone!, email,
       emergencyName, emergencyPhone: emergencyPhone!, address, notes,
     },
   };

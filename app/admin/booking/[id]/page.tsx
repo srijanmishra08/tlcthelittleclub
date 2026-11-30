@@ -19,7 +19,7 @@ export default async function BookingAdmin({ params, searchParams }:
   const [assigned, log] = await Promise.all([assignedStaff(database, id), history(database, id)]);
   const need = staffNeeded(b.child_ages.length);
   const open = ['requested', 'staff_accepted', 'manager_accepted', 'confirmed'].includes(b.status);
-  const free = open && assigned.length < need ? await freeStaff(database, b.city, b.day, b.start_min, b.end_min) : [];
+  const free = open && assigned.length < need ? await freeStaff(database, b.city, b.day, b.start_min, b.end_min, b.end_day ?? b.day) : [];
 
   const h = await headers();
   const link = `${h.get('x-forwarded-proto') ?? 'http'}://${h.get('host')}/booking/${b.token}`;

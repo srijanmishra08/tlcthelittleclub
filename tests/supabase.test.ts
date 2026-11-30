@@ -72,11 +72,11 @@ test('a booking goes from request to confirmed, and a login makes a session', as
   await b.setWeekly(db, asha, [{ weekday: 3, start: 17 * 60, end: 22 * 60 }]);
   assert.deepEqual(await b.weeklyFor(db, asha), [{ weekday: 3, start_min: 1020, end_min: 1320 }]);
   assert.deepEqual(await b.freeStaff(db, 'Raipur', '2026-12-02', 1080, 1170), [{ id: asha, name: 'Asha' }]);
-  assert.ok((await b.availableSlots(db, { city: 'Raipur', day: '2026-12-02', duration: 90, children: 2 }, now)).includes(18 * 60));
+  assert.ok((await b.availableSlots(db, { city: 'Raipur', day: '2026-12-02', duration: 120, children: 2 }, now)).includes(18 * 60));
 
   const { id, token } = await b.createBooking(db, {
-    eventType: 'Kitty party', city: 'Raipur', location: 'Test Cafe', childNames: 'Mira, Kabir', day: '2026-12-02',
-    start: 18 * 60, duration: 90, childAges: [3, 5], parentName: 'Ananya', phone: '9876543210', email: '',
+    serviceType: 'hourly', endDay: '2026-12-02', eventType: 'Kitty party', city: 'Raipur', location: 'Test Cafe', childNames: 'Mira, Kabir', day: '2026-12-02',
+    start: 18 * 60, duration: 120, childAges: [3, 5], parentName: 'Ananya', phone: '9876543210', email: '',
     emergencyName: 'Ravi', emergencyPhone: '9123456780', address: '', notes: '',
   }, now, '203.0.113.5');
   assert.deepEqual((await b.openRequestsFor(db, asha, now)).map((r) => r.id), [id]);
@@ -86,7 +86,7 @@ test('a booking goes from request to confirmed, and a login makes a session', as
   await b.markPaid(db, id, manager);
 
   const row = (await b.getByToken(db, token))!;
-  assert.deepEqual([row.status, row.child_ages, row.assigned, row.total, row.advance], ['confirmed', [3, 5], 1, 1398, 699]);
+  assert.deepEqual([row.status, row.child_ages, row.assigned, row.total, row.advance], ['confirmed', [3, 5], 1, 1798, 899]);
   assert.equal(typeof row.created_at, 'string');
   assert.ok(Math.abs(new Date(row.created_at).getTime() - Date.now()) < 60_000);
   assert.deepEqual((await b.bookingsWithStatus(db, ['confirmed', 'completed'])).map((x) => x.id), [id]);
@@ -143,7 +143,7 @@ test('arrays, = any($1), and values that need quoting arrive intact', async () =
   await b.setWeekly(db, staff, [{ weekday: 4, start: 600, end: 1200 }]);
   const notes = awkward.join(' | ');
   const { id } = await b.createBooking(db, {
-    eventType: 'Other', city: 'Raipur', location: `Flat 4, "Rose" Apts, O'Brien Rd \\ ₹`, childNames: 'Zoë', day: '2026-12-03',
+    serviceType: 'hourly', endDay: '2026-12-03', eventType: 'Other', city: 'Raipur', location: `Flat 4, "Rose" Apts, O'Brien Rd \\ ₹`, childNames: 'Zoë', day: '2026-12-03',
     start: 660, duration: 60, childAges: [4], parentName: 'Ánanya', phone: '9876500001', email: '',
     emergencyName: 'Ravi', emergencyPhone: '9123456780', address: '', notes,
   }, now);
