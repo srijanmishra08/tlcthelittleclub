@@ -284,7 +284,7 @@ export async function openSupabase(
       return (await query<{ hash: string }>('select hash from schema_version')).some((r) => r.hash === SCHEMA_HASH);
     } catch (error) {
       // No tlc_sql (PGRST202) or no table: the project has not been set up.
-      if (['PGRST202', '42883', '42P01'].includes((error as { code?: string }).code ?? '')) return false;
+      if (['PGRST202', '42883', '42P01', '42501'].includes((error as { code?: string }).code ?? '')) return false;
       throw error;
     }
   };

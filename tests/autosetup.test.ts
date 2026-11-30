@@ -85,3 +85,18 @@ test('service_role gets the table and sequence rights the functions need, even w
   assert.deepEqual(r, { t: true, s: true, f: true });
   await lite.close();
 });
+
+test('tables the key cannot read yet (42501, left by an earlier setup) are set up again', async () => {
+  const lite = new PGlite();
+  const calls: Call[] = [];
+  const real = supabase(lite, calls);
+  let setUp = false;
+  const fake = (async (url: string | URL | Request, init?: RequestInit) => {
+    if (String(url).startsWith('https://api.supabase.com/')) setUp = true;
+    else if (!setUp) return Response.json({ code: '42501', message: 'permission denied for table schema_version' }, { status: 403 });
+    return real(url, init);
+  }) as typeof fetch;
+  await openSupabase(PROJECT, KEY, fake, TOKEN);
+  assert.equal(setUp, true);
+  await lite.close();
+});
