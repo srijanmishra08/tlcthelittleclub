@@ -20,7 +20,10 @@ export default async function Team({ searchParams }: { searchParams: Promise<{ e
         {staff.map((s) => (
           <div className="card" key={s.id}>
             <div className="row between">
-              <div><strong>{s.name}</strong><div className="muted">{s.city} · {s.email}</div></div>
+              <div>
+                <strong>{s.name}</strong> {!s.active && <span className="tag s-requested">Cannot sign in: set a new password</span>}
+                <div className="muted">{s.city} · {s.email}</div>
+              </div>
               <div className="row">
                 <Link className="btn ghost" href={`/admin/team/${s.id}`}>Hours</Link>
                 <form action={deleteStaff}>

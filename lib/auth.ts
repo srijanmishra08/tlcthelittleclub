@@ -55,7 +55,10 @@ export async function createUser(db: Db, u: { name: string; email: string; passw
 }
 
 export async function setPassword(db: Db, userId: number, password: string): Promise<void> {
-  await db.query('update users set password_hash = $2 where id = $1', [userId, await hashPassword(password)]);
+  // A manager setting a password means this person should be able to sign in: accounts switched off by
+  // the old Deactivate button come back here. Deleted ones never do.
+  await db.query('update users set password_hash = $2, active = true where id = $1 and not deleted',
+    [userId, await hashPassword(password)]);
   await db.query('delete from sessions where user_id = $1', [userId]);
 }
 

@@ -175,3 +175,12 @@ test('two first starts at once both carry on', async () => {
   assert.equal((await fresh.query('select 1 from users')).length, 1);
   await fresh.close();
 });
+
+test('setting a new password lets a previously deactivated caregiver sign in again', async () => {
+  await db.query('delete from login_attempts');
+  const id = await createUser(db, { name: 'Old', email: 'old@example.com', password: 'test-password-1', role: 'staff' });
+  await db.query('update users set active = false where id = $1', [id]);
+  await assert.rejects(login(db, 'old@example.com', 'test-password-1'), /Wrong/);
+  await setPassword(db, id, 'test-password-2');
+  assert.ok(await login(db, 'old@example.com', 'test-password-2'));
+});
