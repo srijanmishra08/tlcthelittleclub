@@ -16,3 +16,17 @@ WhatsApp Image*.jpeg
 !assets/*.mp4
 !assets/*.jpg
 !assets/*.png
+
+# App
+node_modules/
+.next/
+.data/
+.env*
+!.env.example
+.claude/
+next-env.d.ts
+*.tsbuildinfo
+!public/assets/*.mp4
+!public/assets/*.jpg
+!public/assets/*.png
+!public/upi-qr.png

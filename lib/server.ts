@@ -1,0 +1,65 @@
+import { mkdirSync } from 'node:fs';
+import { cookies } from 'next/headers';
+import { redirect } from 'next/navigation';
+import { openDb, type Db } from './db.ts';
+import { ensureManager, userForToken, SESSION_DAYS, type Role, type User } from './auth.ts';
+import { UserError } from './errors.ts';
+
+const COOKIE = 'tlc_session';
+const shared = globalThis as { tlcDb?: Promise<Db> };
+
+async function start(): Promise<Db> {
+  const url = process.env.DATABASE_URL;
+  if (!url) {
+    if (process.env.VERCEL) throw new Error('DATABASE_URL must be set in production.');
+    mkdirSync('.data', { recursive: true });
+  }
+  const database = await openDb(url, '.data/pg');
+  const { ADMIN_EMAIL, ADMIN_PASSWORD } = process.env;
+  if (ADMIN_EMAIL && ADMIN_PASSWORD) await ensureManager(database, { email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
+  return database;
+}
+
+export function db(): Promise<Db> {
+  shared.tlcDb ??= start().catch((error) => {
+    shared.tlcDb = undefined;
+    throw error;
+  });
+  return shared.tlcDb;
+}
+
+export const sessionToken = async () => (await cookies()).get(COOKIE)?.value ?? '';
+
+export async function setSession(token: string) {
+  (await cookies()).set(COOKIE, token, {
+    httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production',
+    path: '/', maxAge: SESSION_DAYS * 86_400,
+  });
+}
+
+export const clearSession = async () => { (await cookies()).delete(COOKIE); };
+
+export async function currentUser(): Promise<User | null> {
+  const token = await sessionToken();
+  return token ? userForToken(await db(), token) : null;
+}
+
+/** Every protected page and every server action must call this: actions are public endpoints. */
+export async function requireUser(role?: Role): Promise<User> {
+  const user = await currentUser();
+  if (!user) redirect('/staff/login');
+  if (role && user.role !== role) redirect(user.role === 'manager' ? '/admin' : '/staff');
+  return user;
+}
+
+/** Runs an action, then returns to `back`, carrying any user-facing error in the URL. */
+export async function attempt(back: string, action: () => Promise<unknown>): Promise<never> {
+  let error = '';
+  try {
+    await action();
+  } catch (e) {
+    if (!(e instanceof UserError)) throw e;
+    error = e.message;
+  }
+  redirect(error ? `${back}${back.includes('?') ? '&' : '?'}error=${encodeURIComponent(error)}` : back);
+}

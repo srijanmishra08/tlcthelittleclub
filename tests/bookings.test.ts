@@ -1,0 +1,207 @@
+import { test, before, beforeEach, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { openDb, type Db } from '../lib/db.ts';
+import { createUser } from '../lib/auth.ts';
+import * as b from '../lib/bookings.ts';
+import { TERMS, TERMS_VERSION } from '../lib/terms.ts';
+import type { BookingInput } from '../lib/rules.ts';
+
+const now = { day: '2026-11-30', min: 600 };
+const DAY = '2026-12-02'; // Wednesday
+let db: Db;
+let manager: number, asha: number, bina: number;
+
+const input = (over: Partial<BookingInput> = {}): BookingInput => ({
+  eventType: 'Kitty party', city: 'Raipur', location: 'Test Cafe, Civil Lines', childNames: 'Mira', day: DAY, start: 18 * 60, duration: 90, childAges: [3],
+  parentName: 'Ananya', phone: '9876543210', email: 'a@example.com',
+  emergencyName: 'Ravi', emergencyPhone: '9123456780', address: '', notes: '', ...over,
+});
+
+const makeStaff = async (name: string) => {
+  const id = await createUser(db, { name, email: `${name}@example.com`, password: 'test-password-1', role: 'staff' });
+  await b.setWeekly(db, id, [{ weekday: 3, start: 17 * 60, end: 22 * 60 }]);
+  return id;
+};
+const status = async (id: number) => (await b.getBooking(db, id))!.status;
+
+before(async () => { db = await openDb(); });
+after(async () => { await db.close(); });
+beforeEach(async () => {
+  await db.query('truncate booking_events, passes, assignments, bookings, time_off, weekly_availability, sessions, login_attempts, users restart identity cascade');
+  manager = await createUser(db, { name: 'Maya', email: 'maya@example.com', password: 'test-password-1', role: 'manager' });
+  asha = await makeStaff('asha');
+  bina = await makeStaff('bina');
+});
+
+test('slots cover only the hours staff are available', async () => {
+  const slots = await b.availableSlots(db, { city: 'Raipur', day: DAY, duration: 120, children: 1 }, now);
+  assert.equal(slots[0], 17 * 60);
+  assert.equal(slots.at(-1), 20 * 60);
+  assert.deepEqual(await b.availableSlots(db, { city: 'Raipur', day: '2026-12-03', duration: 60, children: 1 }, now), []);
+});
+
+test('a day off removes that caregiver', async () => {
+  await b.addTimeOff(db, asha, DAY);
+  assert.deepEqual((await b.freeStaff(db, 'Raipur', DAY, 1080, 1170)).map((s) => s.id), [bina]);
+  assert.deepEqual(await b.availableSlots(db, { city: 'Raipur', day: DAY, duration: 60, children: 3 }, now), []);
+});
+
+test('a new request is priced on the server and waits for staff', async () => {
+  const { id, token } = await b.createBooking(db, input({ childAges: [3, 5] }), now);
+  const row = (await b.getByToken(db, token))!;
+  assert.equal(row.id, id);
+  assert.equal(row.status, 'requested');
+  assert.equal(row.total, 1398);
+  assert.equal(row.advance, 699);
+  assert.ok(token.length >= 32);
+});
+
+test('keeps the client\u2019s own location, children and the terms version they accepted', async () => {
+  const { id } = await b.createBooking(db, input({ location: 'Hotel Example, hall 2' }), now);
+  const row = (await b.getBooking(db, id))!;
+  assert.deepEqual([row.location, row.child_names, row.terms_version], ['Hotel Example, hall 2', 'Mira', TERMS_VERSION]);
+  assert.equal(TERMS.length, 5);
+});
+
+test('refuses a slot nobody can cover or too little notice', async () => {
+  await assert.rejects(b.createBooking(db, input({ start: 10 * 60 }), now), /no longer available/);
+  await assert.rejects(b.createBooking(db, input({ day: now.day, start: 11 * 60 }), now), /notice/);
+});
+
+test('refuses a fourth open request from the same phone', async () => {
+  for (let i = 0; i < 3; i++) await b.createBooking(db, input(), now);
+  await assert.rejects(b.createBooking(db, input(), now), /open requests/);
+});
+
+test('flow: staff accepts, manager approves, payment confirms, then completed', async () => {
+  const { id } = await b.createBooking(db, input(), now);
+  await assert.rejects(b.approve(db, id, manager), /cannot/);
+  await b.acceptBooking(db, id, asha);
+  assert.equal(await status(id), 'staff_accepted');
+  await assert.rejects(b.markPaid(db, id, manager), /cannot/);
+  await b.approve(db, id, manager);
+  assert.equal(await status(id), 'manager_accepted');
+  await b.markPaid(db, id, manager);
+  assert.equal(await status(id), 'confirmed');
+  await b.complete(db, id, manager);
+  assert.equal(await status(id), 'completed');
+  await assert.rejects(b.cancel(db, id, manager), /cannot/);
+  const actions = (await b.history(db, id)).map((e) => e.action);
+  assert.deepEqual(actions, ['requested', 'accepted', 'approved', 'paid', 'completed']);
+});
+
+test('three children need two caregivers before the manager sees it', async () => {
+  const { id } = await b.createBooking(db, input({ childAges: [2, 4, 6] }), now);
+  await b.acceptBooking(db, id, asha);
+  assert.equal(await status(id), 'requested');
+  await assert.rejects(b.acceptBooking(db, id, asha), /not free/);
+  await b.acceptBooking(db, id, bina);
+  assert.equal(await status(id), 'staff_accepted');
+});
+
+test('a caregiver cannot take two overlapping bookings', async () => {
+  const first = await b.createBooking(db, input(), now);
+  const second = await b.createBooking(db, input({ start: 19 * 60 }), now);
+  await b.acceptBooking(db, first.id, asha);
+  await assert.rejects(b.acceptBooking(db, second.id, asha), /not free/);
+  assert.deepEqual((await b.openRequestsFor(db, asha, now)).map((r) => r.id), []);
+  assert.deepEqual((await b.openRequestsFor(db, bina, now)).map((r) => r.id), [second.id]);
+});
+
+test('back to back bookings are allowed', async () => {
+  const first = await b.createBooking(db, input({ start: 17 * 60, duration: 60 }), now);
+  const second = await b.createBooking(db, input({ start: 18 * 60, duration: 60 }), now);
+  await b.acceptBooking(db, first.id, asha);
+  await b.acceptBooking(db, second.id, asha);
+});
+
+test('passing hides a request from that caregiver only', async () => {
+  const { id } = await b.createBooking(db, input(), now);
+  await b.passBooking(db, id, asha);
+  assert.equal((await b.openRequestsFor(db, asha, now)).length, 0);
+  assert.equal((await b.openRequestsFor(db, bina, now)).length, 1);
+});
+
+test('removing the caregiver before approval reopens the request', async () => {
+  const { id } = await b.createBooking(db, input(), now);
+  await b.acceptBooking(db, id, asha);
+  await b.unassign(db, id, asha, manager);
+  assert.equal(await status(id), 'requested');
+});
+
+test('after approval only a manager can put in a replacement', async () => {
+  const { id } = await b.createBooking(db, input(), now);
+  await b.acceptBooking(db, id, asha);
+  await b.approve(db, id, manager);
+  await b.unassign(db, id, asha, manager);
+  assert.equal(await status(id), 'manager_accepted');
+  await assert.rejects(b.acceptBooking(db, id, bina), /cannot/);
+  await b.acceptBooking(db, id, bina, manager);
+  assert.deepEqual((await b.assignedStaff(db, id)).map((s) => s.id), [bina]);
+  await assert.rejects(b.acceptBooking(db, id, asha, manager), /enough/);
+});
+
+test('cancelling frees the caregiver again', async () => {
+  const { id } = await b.createBooking(db, input(), now);
+  await b.acceptBooking(db, id, asha);
+  await b.cancel(db, id, manager);
+  assert.equal((await b.freeStaff(db, 'Raipur', DAY, 1080, 1170)).length, 2);
+});
+
+test('cannot take a day off or be deactivated while booked', async () => {
+  const { id } = await b.createBooking(db, input(), now);
+  await b.acceptBooking(db, id, asha);
+  await assert.rejects(b.addTimeOff(db, asha, DAY), /booked/);
+  await assert.rejects(b.setStaffActive(db, asha, false, now), /booked/);
+  await b.setStaffActive(db, bina, false, now);
+  assert.equal((await b.freeStaff(db, 'Raipur', DAY, 1080, 1170)).length, 0);
+});
+
+test('weekly hours must end after they start', async () => {
+  await assert.rejects(b.setWeekly(db, asha, [{ weekday: 1, start: 600, end: 600 }]), /end/);
+});
+
+test('day roster shows each caregiver hours, days off and bookings', async () => {
+  const { id } = await b.createBooking(db, input(), now);
+  await b.acceptBooking(db, id, asha);
+  await b.addTimeOff(db, bina, DAY);
+  const [a, bi] = await b.dayRoster(db, DAY);
+  assert.deepEqual([a.name, a.start_min, a.end_min, a.off], ['asha', 1020, 1320, false]);
+  assert.deepEqual(a.bookings.map((x) => x.id), [id]);
+  assert.deepEqual([bi.off, bi.bookings.length], [true, 0]);
+});
+
+const makeDelhiStaff = async () => {
+  const id = await createUser(db, { name: 'dev', email: 'dev@example.com', password: 'test-password-1', role: 'staff', city: 'Delhi' });
+  await b.setWeekly(db, id, [{ weekday: 3, start: 17 * 60, end: 22 * 60 }]);
+  return id;
+};
+
+test('caregivers only cover their own city', async () => {
+  const dev = await makeDelhiStaff();
+  assert.deepEqual((await b.freeStaff(db, 'Delhi', DAY, 1080, 1170)).map((s) => s.id), [dev]);
+  assert.deepEqual((await b.freeStaff(db, 'Raipur', DAY, 1080, 1170)).map((s) => s.id), [asha, bina]);
+  const { id } = await b.createBooking(db, input(), now);
+  assert.deepEqual(await b.openRequestsFor(db, dev, now), []);
+  await assert.rejects(b.acceptBooking(db, id, dev), /not free/);
+  await assert.rejects(b.acceptBooking(db, id, dev, manager), /not free/);
+});
+
+test('a caregiver can be moved to another city only when nothing is booked', async () => {
+  await b.setStaffCity(db, bina, 'Delhi', now);
+  assert.equal((await b.freeStaff(db, 'Delhi', DAY, 1080, 1170)).length, 1);
+  const { id } = await b.createBooking(db, input(), now);
+  await b.acceptBooking(db, id, asha);
+  await assert.rejects(b.setStaffCity(db, asha, 'Delhi', now), /booked/);
+  await assert.rejects(b.setStaffCity(db, bina, 'Pune' as never, now), /city/);
+});
+
+test('the booking records its city', async () => {
+  const { id } = await b.createBooking(db, input(), now);
+  assert.equal((await b.getBooking(db, id))!.city, 'Raipur');
+});
+
+test('the booking records the occasion', async () => {
+  const { id } = await b.createBooking(db, input({ eventType: 'Birthday party' }), now);
+  assert.equal((await b.getBooking(db, id))!.event_type, 'Birthday party');
+});

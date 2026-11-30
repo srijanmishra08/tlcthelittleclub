@@ -1,0 +1,59 @@
+'use server';
+import { redirect } from 'next/navigation';
+import { login, logout } from '../../lib/auth.ts';
+import * as bookings from '../../lib/bookings.ts';
+import { parseWeekly } from '../../lib/rules.ts';
+import { attempt, clearSession, db, requireUser, sessionToken, setSession } from '../../lib/server.ts';
+import { UserError } from '../../lib/errors.ts';
+
+const text = (form: FormData, key: string) => String(form.get(key) ?? '');
+
+export async function signIn(form: FormData) {
+  let error = '';
+  try {
+    await setSession(await login(await db(), text(form, 'email'), text(form, 'password')));
+  } catch (e) {
+    if (!(e instanceof UserError)) throw e;
+    error = e.message;
+  }
+  redirect(error ? `/staff/login?error=${encodeURIComponent(error)}` : '/staff');
+}
+
+export async function signOut() {
+  await logout(await db(), await sessionToken());
+  await clearSession();
+  redirect('/staff/login');
+}
+
+export async function accept(form: FormData) {
+  const user = await requireUser('staff');
+  await attempt('/staff', async () => bookings.acceptBooking(await db(), Number(form.get('bookingId')), user.id));
+}
+
+export async function pass(form: FormData) {
+  const user = await requireUser('staff');
+  await attempt('/staff', async () => bookings.passBooking(await db(), Number(form.get('bookingId')), user.id));
+}
+
+// Availability: caregivers can only change their own; managers may change anyone's.
+async function target(form: FormData) {
+  const user = await requireUser();
+  return user.role === 'manager'
+    ? { id: Number(form.get('staffId')), back: `/admin/team/${Number(form.get('staffId'))}` }
+    : { id: user.id, back: '/staff' };
+}
+
+export async function saveHours(form: FormData) {
+  const { id, back } = await target(form);
+  await attempt(back, async () => bookings.setWeekly(await db(), id, parseWeekly((k) => text(form, k))));
+}
+
+export async function addDayOff(form: FormData) {
+  const { id, back } = await target(form);
+  await attempt(back, async () => bookings.addTimeOff(await db(), id, text(form, 'day')));
+}
+
+export async function removeDayOff(form: FormData) {
+  const { id, back } = await target(form);
+  await attempt(back, async () => bookings.removeTimeOff(await db(), id, text(form, 'day')));
+}
