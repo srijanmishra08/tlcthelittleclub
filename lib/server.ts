@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { openDb, type Db } from './db.ts';
+import { databaseUrl } from './env.ts';
 import { ensureManager, userForToken, SESSION_DAYS, type Role, type User } from './auth.ts';
 import { UserError } from './errors.ts';
 import { platformIp } from './ip.ts';
@@ -10,7 +11,7 @@ const COOKIE = 'tlc_session';
 const shared = globalThis as { tlcDb?: Promise<Db> };
 
 async function start(): Promise<Db> {
-  const url = process.env.DATABASE_URL;
+  const url = databaseUrl(process.env);
   if (!url) {
     if (process.env.VERCEL) {
       throw Object.assign(new Error('DATABASE_URL must be set on Vercel.'), { code: 'DATABASE_URL_MISSING' });

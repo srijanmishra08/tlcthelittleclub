@@ -36,6 +36,11 @@ Save it as `public/upi-qr.png`, then rebuild.
 
 ### 1. Connection string
 
+Easiest: connect the Supabase project to the Vercel project with Supabase's Vercel integration
+(Supabase dashboard > Project Settings > Integrations > Vercel). It fills in `POSTGRES_URL`, which the
+app reads when `DATABASE_URL` is not set, so nobody copies the database password. You still add
+`DATABASE_CA_CERT`, `ADMIN_EMAIL` and `ADMIN_PASSWORD`. To set the string by hand instead:
+
 In the Supabase dashboard click **Connect** and copy the **Transaction pooler** string:
 
     postgresql://postgres.<project-ref>:[YOUR-PASSWORD]@aws-0-<region>.pooler.supabase.com:6543/postgres
