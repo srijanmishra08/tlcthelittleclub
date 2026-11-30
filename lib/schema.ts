@@ -1,4 +1,4 @@
-// Idempotent: applied on every start. Row level security is switched on with no policies so
+// Idempotent: applied on start whenever this text has changed (see lib/db.ts). Row level security is switched on with no policies so
 // that hosts which expose tables over an HTTP API (e.g. Supabase) deny that route entirely;
 // the app connects as the table owner, which is not affected.
 export const SCHEMA = `
@@ -19,6 +19,11 @@ create table if not exists login_attempts (
   email text not null,
   at timestamptz not null default now()
 );
+create table if not exists booking_requests (
+  client text not null,
+  at timestamptz not null default now()
+);
+create table if not exists schema_version (hash text not null);
 create table if not exists weekly_availability (
   user_id int not null references users(id) on delete cascade,
   weekday int not null check (weekday between 0 and 6),
@@ -77,6 +82,7 @@ create table if not exists booking_events (
 alter table users add column if not exists city text not null default 'Raipur';
 alter table bookings add column if not exists city text not null default 'Raipur';
 alter table bookings add column if not exists event_type text not null default 'Other';
+alter table login_attempts add column if not exists client text not null default '';
 alter table users enable row level security;
 alter table sessions enable row level security;
 alter table login_attempts enable row level security;
@@ -86,4 +92,6 @@ alter table bookings enable row level security;
 alter table assignments enable row level security;
 alter table passes enable row level security;
 alter table booking_events enable row level security;
+alter table booking_requests enable row level security;
+alter table schema_version enable row level security;
 `;

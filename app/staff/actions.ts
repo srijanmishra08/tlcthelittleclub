@@ -1,9 +1,9 @@
 'use server';
 import { redirect } from 'next/navigation';
-import { login, logout } from '../../lib/auth.ts';
+import { changePassword, login, logout } from '../../lib/auth.ts';
 import * as bookings from '../../lib/bookings.ts';
 import { parseWeekly } from '../../lib/rules.ts';
-import { attempt, clearSession, db, requireUser, sessionToken, setSession } from '../../lib/server.ts';
+import { attempt, clearSession, clientIp, db, requireUser, sessionToken, setSession } from '../../lib/server.ts';
 import { UserError } from '../../lib/errors.ts';
 
 const text = (form: FormData, key: string) => String(form.get(key) ?? '');
@@ -11,7 +11,7 @@ const text = (form: FormData, key: string) => String(form.get(key) ?? '');
 export async function signIn(form: FormData) {
   let error = '';
   try {
-    await setSession(await login(await db(), text(form, 'email'), text(form, 'password')));
+    await setSession(await login(await db(), text(form, 'email'), text(form, 'password'), await clientIp()));
   } catch (e) {
     if (!(e instanceof UserError)) throw e;
     error = e.message;
@@ -23,6 +23,17 @@ export async function signOut() {
   await logout(await db(), await sessionToken());
   await clearSession();
   redirect('/staff/login');
+}
+
+/** For caregivers and managers alike, and only ever for the person signed in. */
+export async function changeOwnPassword(form: FormData) {
+  const user = await requireUser();
+  await attempt('/staff/password', async () => {
+    const next = text(form, 'password');
+    // A manager has nobody to reset a mistyped password, so ask twice.
+    if (next !== text(form, 'repeat')) throw new UserError('The two new passwords do not match.');
+    await changePassword(await db(), user.id, text(form, 'current'), next, await sessionToken());
+  }, '/staff/password?done=1');
 }
 
 export async function accept(form: FormData) {

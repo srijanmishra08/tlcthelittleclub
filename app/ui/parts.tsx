@@ -17,6 +17,8 @@ export function TeamNav({ user }: { user: User }) {
     <nav className="bar">
       <strong>TLC {user.role === 'manager' ? 'Manager' : 'Caregiver'}</strong>
       {user.role === 'manager' && (<><Link href="/admin">Calendar</Link><Link href="/admin/team">Team</Link></>)}
+      {user.role === 'staff' && <Link href="/staff">Schedule</Link>}
+      <Link href="/staff/password">Password</Link>
       <span className="muted">{user.name}</span>
       <form action={signOut}><button className="ghost small">Sign out</button></form>
     </nav>
@@ -30,7 +32,7 @@ export function BookingLine({ b, children }: { b: Booking; children?: React.Reac
       <div>
         <strong>{when(b)}</strong> <Tag status={b.status} />
         <div className="muted">
-          {b.event_type} · {b.city} · {b.location} · {b.child_ages.length} child(ren), age {b.child_ages.join(', ')} · caregivers {b.assigned}/{need}
+          {b.event_type} · {b.city} · {b.location && `${b.location} · `}{b.child_ages.length} child(ren), age {b.child_ages.join(', ')} · caregivers {b.assigned}/{need}
         </div>
       </div>
       <div className="row">{children}</div>

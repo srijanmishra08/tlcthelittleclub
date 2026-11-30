@@ -39,6 +39,39 @@ test('the schema can be applied again to a database that has it', async () => {
   await again.close();
 });
 
+const url = () => `postgres://postgres:postgres@127.0.0.1:${port}/postgres`;
+const reopen = async () => (await openDb(url())).close();
+const hasIndex = async () => (await db.query(`select 1 from pg_indexes where indexname = 'bookings_day'`)).length === 1;
+
+test('an unchanged schema is not applied again', async () => {
+  await db.query('drop index bookings_day');
+  await reopen();
+  assert.equal(await hasIndex(), false);
+});
+
+test('a changed schema is applied, adding new columns to existing tables', async () => {
+  await db.query('alter table login_attempts drop column if exists client');
+  await db.query(`update schema_version set hash = 'an older release'`);
+  await reopen();
+  assert.equal(await hasIndex(), true);
+  await db.query(`select client from login_attempts`);
+});
+
+test('a database from before schema_version is brought up to date', async () => {
+  await db.query('drop table if exists schema_version');
+  await db.query('drop index if exists bookings_day');
+  await reopen();
+  assert.equal(await hasIndex(), true);
+  assert.equal((await db.query('select 1 from schema_version')).length, 1);
+});
+
+test('every table has row level security switched on', async () => {
+  const tables = await db.query<{ relname: string; relrowsecurity: boolean }>(
+    `select relname, relrowsecurity from pg_class where relkind = 'r' and relnamespace = 'public'::regnamespace`);
+  for (const name of ['schema_version', 'booking_requests']) assert.ok(tables.some((t) => t.relname === name), name);
+  assert.deepEqual(tables.filter((t) => !t.relrowsecurity), []);
+});
+
 test('a booking goes from request to confirmed, and a login makes a session', async () => {
   const manager = await createUser(db, { name: 'Maya', email: 'maya@example.com', password: 'test-password-1', role: 'manager' });
   const asha = await createUser(db, { name: 'Asha', email: 'asha@example.com', password: 'test-password-1', role: 'staff' });

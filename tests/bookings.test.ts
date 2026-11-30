@@ -205,3 +205,55 @@ test('the booking records the occasion', async () => {
   const { id } = await b.createBooking(db, input({ eventType: 'Birthday party' }), now);
   assert.equal((await b.getBooking(db, id))!.event_type, 'Birthday party');
 });
+
+const settled = async (jobs: Promise<unknown>[]) => (await Promise.allSettled(jobs)).filter((r) => r.status === 'fulfilled').length;
+const phone = (i: number) => `98765${String(i).padStart(5, '0')}`;
+
+test('open requests for days that have passed do not count against a phone', async () => {
+  for (let i = 0; i < 3; i++) await b.createBooking(db, input(), now);
+  await db.query(`update bookings set day = '2026-11-01'`);
+  await b.createBooking(db, input(), now);
+});
+
+test('parallel requests from one phone cannot pass the limit of three', async () => {
+  assert.equal(await settled(Array.from({ length: 7 }, () => b.createBooking(db, input(), now))), 3);
+});
+
+test('one address gets a few requests an hour, whatever phone it types', async () => {
+  const ip = '203.0.113.20';
+  assert.equal(await settled(Array.from({ length: 9 }, (_, i) => b.createBooking(db, input({ phone: phone(i) }), now, ip))), 5);
+  await assert.rejects(b.createBooking(db, input({ phone: phone(20) }), now, ip), /Too many/);
+  await b.createBooking(db, input({ phone: phone(21) }), now, '198.51.100.8');
+  assert.ok(!JSON.stringify(await db.query('select * from booking_requests')).includes(ip));
+
+  await db.query(`update booking_requests set at = now() - interval '61 minutes'`);
+  await b.createBooking(db, input({ phone: phone(22) }), now, ip);
+  assert.equal((await db.query('select 1 from booking_requests')).length, 1);
+});
+
+test('caregivers see where the family is only once their booking is confirmed', async () => {
+  const { id } = await b.createBooking(db, input(), now);
+  const seen = async () => (await b.scheduleFor(db, asha, now.day)).map((x) => x.location);
+  assert.deepEqual((await b.openRequestsFor(db, bina, now)).map((x) => [x.location, x.city]), [['', 'Raipur']]);
+  await b.acceptBooking(db, id, asha);
+  assert.deepEqual(await seen(), ['']);
+  await b.approve(db, id, manager);
+  assert.deepEqual(await seen(), ['']);
+  await b.markPaid(db, id, manager);
+  assert.deepEqual(await seen(), ['Test Cafe, Civil Lines']);
+  assert.equal((await b.getBooking(db, id))!.location, 'Test Cafe, Civil Lines');
+  assert.equal((await b.bookingsBetween(db, DAY, DAY))[0].location, 'Test Cafe, Civil Lines');
+});
+
+test('payment does not confirm a booking that is short of caregivers', async () => {
+  const { id } = await b.createBooking(db, input({ childAges: [2, 4, 6] }), now);
+  await b.acceptBooking(db, id, asha);
+  await b.acceptBooking(db, id, bina);
+  await b.approve(db, id, manager);
+  await b.unassign(db, id, bina, manager);
+  await assert.rejects(b.markPaid(db, id, manager), /caregiver/);
+  assert.equal(await status(id), 'manager_accepted');
+  await b.acceptBooking(db, id, bina, manager);
+  await b.markPaid(db, id, manager);
+  assert.equal(await status(id), 'confirmed');
+});

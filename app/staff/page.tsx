@@ -32,6 +32,7 @@ export default async function Staff({ searchParams }: { searchParams: Promise<{ 
             {b.status === 'confirmed' && (
               <span className="muted">
                 {b.child_names} · Parent {b.parent_name}, <a href={`tel:+91${b.phone}`}>{b.phone}</a>
+                <br />Emergency: {b.emergency_name}, <a href={`tel:+91${b.emergency_phone}`}>{b.emergency_phone}</a>
                 {b.notes && <><br />Health &amp; care: {b.notes}</>}
               </span>
             )}

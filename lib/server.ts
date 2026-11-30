@@ -1,9 +1,10 @@
 import { mkdirSync } from 'node:fs';
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { openDb, type Db } from './db.ts';
 import { ensureManager, userForToken, SESSION_DAYS, type Role, type User } from './auth.ts';
 import { UserError } from './errors.ts';
+import { platformIp } from './ip.ts';
 
 const COOKIE = 'tlc_session';
 const shared = globalThis as { tlcDb?: Promise<Db> };
@@ -30,6 +31,11 @@ export function db(): Promise<Db> {
   return shared.tlcDb;
 }
 
+export async function clientIp(): Promise<string> {
+  const h = await headers();
+  return platformIp((name) => h.get(name));
+}
+
 export const sessionToken = async () => (await cookies()).get(COOKIE)?.value ?? '';
 
 export async function setSession(token: string) {
@@ -54,8 +60,8 @@ export async function requireUser(role?: Role): Promise<User> {
   return user;
 }
 
-/** Runs an action, then returns to `back`, carrying any user-facing error in the URL. */
-export async function attempt(back: string, action: () => Promise<unknown>): Promise<never> {
+/** Runs an action, then returns to `back` with any user-facing error in the URL, or goes to `done`. */
+export async function attempt(back: string, action: () => Promise<unknown>, done = back): Promise<never> {
   let error = '';
   try {
     await action();
@@ -63,5 +69,5 @@ export async function attempt(back: string, action: () => Promise<unknown>): Pro
     if (!(e instanceof UserError)) throw e;
     error = e.message;
   }
-  redirect(error ? `${back}${back.includes('?') ? '&' : '?'}error=${encodeURIComponent(error)}` : back);
+  redirect(error ? `${back}${back.includes('?') ? '&' : '?'}error=${encodeURIComponent(error)}` : done);
 }

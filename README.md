@@ -65,7 +65,7 @@ The Supabase API keys (publishable and secret) are **not** needed: the app talks
 Do not add them.
 
 The two `ADMIN_` values create the first manager only while no manager exists; changing them later
-does not change that account. A separate Supabase project for Preview keeps test bookings out of the
+does not change that account (change the password under **Password** after signing in). A separate Supabase project for Preview keeps test bookings out of the
 real data; with one shared database, whatever you do on a preview is live data.
 
 Variables apply to new deployments only, so redeploy after adding or changing them.
@@ -88,8 +88,10 @@ Open `https://<preview-url>/api/health` (sign in to Vercel first if the preview 
 | `DATABASE_CA_CERT_INVALID`, or a code containing `CERT` | wrong or missing certificate |
 | `ENOTFOUND` | wrong host (or the IPv6-only direct host) |
 | `28P01` | wrong database password |
-| `Password needs at least 8 characters.` | `ADMIN_PASSWORD` is too short |
 | `Error` | usually a connection that timed out: check host and port, and that the project is not paused |
+
+A healthy check can still come with `First manager not created:` in the logs: `ADMIN_PASSWORD`
+must have 8 to 200 characters, and `ADMIN_EMAIL` must not belong to a caregiver.
 
 Then confirm `/` shows the landing page, `/book` loads and offers times once a caregiver has hours,
 you can sign in at `/staff/login`, and one test booking goes through: request, accept, approve, mark paid.
@@ -102,4 +104,6 @@ you can sign in at `/staff/login`, and one test booking goes through: request, a
 - Publish a privacy policy: the form collects details about children.
 
 Not built yet: email, ID upload, online payment, WhatsApp/Instagram auto-reply,
-automatic expiry of unanswered requests, self-service password change, per-IP rate limiting.
+automatic expiry of unanswered requests, forgotten-password reset.
+
+Sign-in and booking limits by IP address apply on Vercel only; elsewhere the address cannot be trusted.

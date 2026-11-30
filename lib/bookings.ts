@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Db } from './db.ts';
 import { UserError } from './errors.ts';
+import { hashIp } from './ip.ts';
 import {
   SLOT_STEP, advanceFor, isCity, noticeOk, priceFor, staffNeeded, weekdayOf, isDay, type BookingInput, type City,
 } from './rules.ts';
@@ -19,6 +20,7 @@ export type Booking = {
 /** Statuses that keep a caregiver's time reserved and a request open. */
 const LIVE = `('requested','staff_accepted','manager_accepted','confirmed')`;
 const MAX_OPEN_PER_PHONE = 3;
+const MAX_REQUESTS_PER_IP_PER_HOUR = 5;
 
 const SELECT_BOOKING = `
   select b.*, (select count(*)::int from assignments a where a.booking_id = b.id) as assigned
@@ -101,7 +103,9 @@ export async function availableSlots(db: Db, q: { city: City; day: string; durat
 
 // ---------- bookings ----------
 
-export async function createBooking(db: Db, input: BookingInput, now: Now): Promise<{ id: number; token: string }> {
+export async function createBooking(
+  db: Db, input: BookingInput, now: Now, ip = '',
+): Promise<{ id: number; token: string }> {
   if (!noticeOk(input.day, input.start, now)) {
     throw new UserError('Bookings need at least 2 hours’ notice and can be made up to 60 days ahead.');
   }
@@ -110,13 +114,26 @@ export async function createBooking(db: Db, input: BookingInput, now: Now): Prom
   if (end > 1440 || (await freeStaff(db, input.city, input.day, input.start, end)).length < staffNeeded(children)) {
     throw new UserError('That time is no longer available. Please pick another.');
   }
-  const [{ n }] = await db.query<{ n: number }>(
-    `select count(*)::int as n from bookings where phone = $1 and status in ('requested','staff_accepted')`, [input.phone]);
-  if (n >= MAX_OPEN_PER_PHONE) throw new UserError('You already have open requests with us. We will be in touch.');
-
   const total = priceFor(input.city, input.duration, children);
   const token = randomBytes(24).toString('base64url');
+  const client = hashIp(ip);
+  await db.query(`delete from booking_requests where at <= now() - interval '1 hour'`);
   return db.tx(async (t) => {
+    // Locked so parallel requests are counted one after another. Always phone first, then address.
+    await t.query('select pg_advisory_xact_lock(2, hashtext($1))', [input.phone]);
+    if (client) {
+      await t.query('select pg_advisory_xact_lock(3, hashtext($1))', [client]);
+      const [{ n }] = await t.query<{ n: number }>(
+        `select count(*)::int as n from booking_requests where client = $1 and at > now() - interval '1 hour'`, [client]);
+      if (n >= MAX_REQUESTS_PER_IP_PER_HOUR) {
+        throw new UserError('Too many requests from your connection. Try again in an hour, or message us on WhatsApp.');
+      }
+    }
+    const [{ n }] = await t.query<{ n: number }>(
+      `select count(*)::int as n from bookings where phone = $1 and day >= $2 and status in ('requested','staff_accepted')`,
+      [input.phone, now.day]);
+    if (n >= MAX_OPEN_PER_PHONE) throw new UserError('You already have open requests with us. We will be in touch.');
+
     const [{ id }] = await t.query<{ id: number }>(
       `insert into bookings (token, location, day, start_min, end_min, child_ages, parent_name, phone, email,
          emergency_name, emergency_phone, address, notes, total, advance, child_names, terms_version, city, event_type)
@@ -125,6 +142,7 @@ export async function createBooking(db: Db, input: BookingInput, now: Now): Prom
         input.emergencyName, input.emergencyPhone, input.address, input.notes, total, advanceFor(total),
         input.childNames, TERMS_VERSION, input.city, input.eventType]);
     await log(t, id, 'requested');
+    if (client) await t.query('insert into booking_requests (client) values ($1)', [client]);
     return { id, token };
   });
 }
@@ -141,10 +159,15 @@ export const bookingsBetween = (db: Db, from: string, to: string) =>
 export const bookingsWithStatus = (db: Db, statuses: string[]) =>
   db.query<Booking>(`${SELECT_BOOKING} where b.status = any($1) order by b.day, b.start_min`, [statuses]);
 
-export const scheduleFor = (db: Db, staffId: number, fromDay: string) =>
-  db.query<Booking>(
+/** Caregivers are not told where a family will be until their job there is confirmed. */
+const withoutLocation = (b: Booking): Booking => ({ ...b, location: '' });
+
+/** A caregiver's own bookings, as that caregiver may see them. */
+export const scheduleFor = async (db: Db, staffId: number, fromDay: string) =>
+  (await db.query<Booking>(
     `${SELECT_BOOKING} join assignments mine on mine.booking_id = b.id
-     where mine.staff_id = $1 and b.day >= $2 and b.status in ${LIVE} order by b.day, b.start_min`, [staffId, fromDay]);
+     where mine.staff_id = $1 and b.day >= $2 and b.status in ${LIVE} order by b.day, b.start_min`, [staffId, fromDay]))
+    .map((b) => (b.status === 'confirmed' ? b : withoutLocation(b)));
 
 export const assignedStaff = (db: Db, bookingId: number) =>
   db.query<Person>(
@@ -163,7 +186,7 @@ export async function openRequestsFor(db: Db, staffId: number, now: Now): Promis
      order by b.day, b.start_min`, [staffId, now.day]);
   const open: Booking[] = [];
   for (const r of rows) {
-    if ((await freeStaff(db, r.city, r.day, r.start_min, r.end_min)).some((s) => s.id === staffId)) open.push(r);
+    if ((await freeStaff(db, r.city, r.day, r.start_min, r.end_min)).some((s) => s.id === staffId)) open.push(withoutLocation(r));
   }
   return open;
 }
@@ -213,17 +236,29 @@ export async function unassign(db: Db, bookingId: number, staffId: number, actor
 }
 
 function transition(from: string[], to: string, action: string) {
-  return (db: Db, bookingId: number, actorId: number) => db.tx(async (t) => {
+  return (db: Db, bookingId: number, actorId: number, check?: (t: Db) => Promise<void>) => db.tx(async (t) => {
     const moved = await t.query('update bookings set status = $2 where id = $1 and status = any($3) returning id',
       [bookingId, to, from]);
     if (!moved.length) throw new UserError(`This booking cannot be marked ${action} from its current state.`);
+    // After the update, which locks the row as assigning and removing do. Throwing undoes it.
+    await check?.(t);
     await log(t, bookingId, action, actorId);
   });
 }
 
 export const approve = transition(['staff_accepted'], 'manager_accepted', 'approved');
 export const decline = transition(['requested', 'staff_accepted'], 'declined', 'declined');
-export const markPaid = transition(['manager_accepted'], 'confirmed', 'paid');
+const confirmPaid = transition(['manager_accepted'], 'confirmed', 'paid');
+
+/** Never confirms a booking that does not have enough caregivers for its children. */
+export async function markPaid(db: Db, bookingId: number, actorId: number) {
+  await confirmPaid(db, bookingId, actorId, async (t) => {
+    const b = (await getBooking(t, bookingId))!;
+    if (b.assigned < staffNeeded(b.child_ages.length)) {
+      throw new UserError('Assign enough caregivers before marking the advance received.');
+    }
+  });
+}
 export const complete = transition(['confirmed'], 'completed', 'completed');
 export const cancel = transition(['requested', 'staff_accepted', 'manager_accepted', 'confirmed'], 'cancelled', 'cancelled');
 

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import pg from 'pg';
 import { SCHEMA } from './schema.ts';
@@ -9,6 +10,21 @@ export type Db = {
 };
 
 const nested = () => { throw new Error('Nested transactions are not supported'); };
+
+const SCHEMA_HASH = createHash('sha256').update(SCHEMA).digest('hex');
+
+/**
+ * Applies the schema only when its text has changed: `alter table` takes exclusive locks, which
+ * every cold start would otherwise make live requests wait for. Call inside a transaction.
+ * `exec` must accept several statements at once.
+ */
+async function applySchema(db: Pick<Db, 'query'>, exec: (sql: string) => Promise<unknown>) {
+  const [{ found }] = await db.query<{ found: boolean }>(`select to_regclass('schema_version') is not null as found`);
+  if (found && (await db.query('select 1 from schema_version where hash = $1', [SCHEMA_HASH])).length) return;
+  await exec(SCHEMA);
+  await db.query('delete from schema_version');
+  await db.query('insert into schema_version (hash) values ($1)', [SCHEMA_HASH]);
+}
 
 const LOCAL_HOSTS = ['localhost', '127.0.0.1', '::1'];
 
@@ -63,9 +79,9 @@ export async function openDb(url?: string, dataDir?: string): Promise<Db> {
 
 async function openEmbedded(dataDir?: string): Promise<Db> {
   const lite = new PGlite(dataDir);
-  await lite.exec(SCHEMA);
   const run = (q: Pick<PGlite, 'query'>) =>
     async <T>(sql: string, params?: unknown[]) => (await q.query<T>(sql, params as any[])).rows;
+  await lite.transaction((t) => applySchema({ query: run(t as any) }, (sql) => t.exec(sql)));
   return {
     query: run(lite),
     tx: (fn) => lite.transaction((t) => fn({ query: run(t as any), tx: nested, close: nested })) as any,
@@ -100,7 +116,7 @@ async function openPostgres(url: string): Promise<Db> {
   try {
     await tx(async (db) => {
       await db.query('select pg_advisory_xact_lock(727274)');
-      await db.query(SCHEMA);
+      await applySchema(db, (sql) => db.query(sql)); // pg runs several statements when given no parameters
     });
   } catch (error) {
     await pool.end(); // the caller retries with a new pool
