@@ -26,7 +26,7 @@ export function TeamNav({ user }: { user: User }) {
       <strong>TLC {user.role === 'manager' ? 'Manager' : 'Caregiver'}</strong>
       {user.role === 'manager' && (<><Link href="/admin">Calendar</Link><Link href="/admin/team">Team</Link></>)}
       {user.role === 'staff' && <Link href="/staff">Schedule</Link>}
-      <Link href="/staff/password">Password</Link>
+      <Link href="/staff/password">{user.role === 'manager' ? 'Account' : 'Password'}</Link>
       <span className="muted">{user.name}</span>
       <form action={signOut}><Submit className="ghost small">Sign out</Submit></form>
     </nav>

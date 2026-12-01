@@ -2,6 +2,7 @@
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { after } from 'next/server';
+import { managerEmails } from '../../lib/auth.ts';
 import { createBooking, getBooking } from '../../lib/bookings.ts';
 import { UserError } from '../../lib/errors.ts';
 import { notifyNewBooking } from '../../lib/notify.ts';
@@ -27,8 +28,10 @@ export async function submitBooking(_: FormState, form: FormData): Promise<FormS
   const h = await headers();
   const site = `${h.get('x-forwarded-proto') ?? 'http'}://${h.get('host')}`;
   after(async () => {
-    const booking = await getBooking(await db(), id);
-    if (booking) await notifyNewBooking(booking, site);
+    const database = await db();
+    const booking = await getBooking(database, id);
+    // To the managers' current sign-in emails, unless NOTIFY_EMAIL says otherwise.
+    if (booking) await notifyNewBooking(booking, site, { ...process.env, ADMIN_EMAIL: (await managerEmails(database)).join(',') });
   });
   redirect(`/booking/${token}`);
 }

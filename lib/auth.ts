@@ -97,6 +97,44 @@ export async function login(db: Db, email: string, password: string, ip = ''): P
   return token;
 }
 
+function checkEmail(email: string): string {
+  const e = cleanEmail(email);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) || e.length > MAX_EMAIL) throw new UserError('Enter a valid email address.');
+  return e;
+}
+
+/** One statement, so the "not already taken" check and the change happen together. */
+async function writeEmail(db: Db, userId: number, email: string, role: Role) {
+  const changed = await db.query(
+    `update users set email = $2 where id = $1 and role = $3 and not deleted
+       and not exists (select 1 from users o where o.email = $2 and o.id <> $1) returning id`,
+    [userId, email, role]);
+  if (changed.length) return;
+  const [taken] = await db.query('select 1 from users where email = $1 and id <> $2', [email, userId]);
+  throw new UserError(taken ? 'That email already has an account.' : 'That account no longer exists.');
+}
+
+/** A manager changing a caregiver's sign-in email. Staff accounts only. */
+export const setStaffEmail = async (db: Db, staffId: number, email: string) =>
+  writeEmail(db, staffId, checkEmail(email), 'staff');
+
+/** A manager changing their own sign-in email: asks for the password, with the usual attempt limit. */
+export async function changeOwnEmail(db: Db, userId: number, current: string, next: string): Promise<void> {
+  const email = checkEmail(next);
+  const wrong = () => new UserError('Current password is wrong.');
+  if (current.length > MAX_PASSWORD) throw wrong();
+  const key = `change:${userId}`;
+  await reserveAttempt(db, key, '');
+  const [user] = await db.query<{ password_hash: string }>(
+    'select password_hash from users where id = $1 and active', [userId]);
+  if (!user || !(await passwordMatches(current, user.password_hash))) throw wrong();
+  await db.query('delete from login_attempts where email = $1', [key]);
+  await writeEmail(db, userId, email, 'manager');
+}
+
+export const managerEmails = async (db: Db) =>
+  (await db.query<{ email: string }>(`select email from users where role = 'manager' and active order by id`)).map((r) => r.email);
+
 /** Someone changing their own password. The session `token` stays; every other one ends. */
 export async function changePassword(db: Db, userId: number, current: string, next: string, token: string): Promise<void> {
   checkNewPassword(next);

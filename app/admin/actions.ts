@@ -1,6 +1,6 @@
 'use server';
 import * as bookings from '../../lib/bookings.ts';
-import { createUser, setPassword } from '../../lib/auth.ts';
+import { createUser, setPassword, setStaffEmail } from '../../lib/auth.ts';
 import { fmtDay, istNow, type City } from '../../lib/rules.ts';
 import { attempt, db, requireUser } from '../../lib/server.ts';
 import type { Db } from '../../lib/db.ts';
@@ -46,6 +46,10 @@ export async function deleteStaff(form: FormData) {
       message = `Caregiver deleted. Now needing another caregiver: ${freed.map((b) => `#${b.id} (${fmtDay(b.day)})`).join(', ')}.`;
     }
   }, undefined, () => message);
+}
+export async function changeStaffEmail(form: FormData) {
+  await onTeam('/admin/team', (d) => setStaffEmail(d, num(form, 'staffId'), text(form, 'email')),
+    'Email changed. They sign in with the new one.');
 }
 export async function changeCity(form: FormData) {
   const id = num(form, 'staffId');

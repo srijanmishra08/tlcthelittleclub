@@ -1,6 +1,6 @@
 'use server';
 import { redirect } from 'next/navigation';
-import { changePassword, login, logout } from '../../lib/auth.ts';
+import { changeOwnEmail, changePassword, login, logout } from '../../lib/auth.ts';
 import * as bookings from '../../lib/bookings.ts';
 import { parseWeekly } from '../../lib/rules.ts';
 import { attempt, clearSession, clientIp, db, requireUser, sessionToken, setSession } from '../../lib/server.ts';
@@ -34,6 +34,12 @@ export async function changeOwnPassword(form: FormData) {
     if (next !== text(form, 'repeat')) throw new UserError('The two new passwords do not match.');
     await changePassword(await db(), user.id, text(form, 'current'), next, await sessionToken());
   }, '/staff/password?done=1');
+}
+
+export async function changeMyEmail(form: FormData) {
+  const user = await requireUser('manager');
+  await attempt('/staff/password', async () => changeOwnEmail(await db(), user.id, text(form, 'current'), text(form, 'email')),
+    undefined, 'Email changed. Use it the next time you sign in.');
 }
 
 export async function accept(form: FormData) {

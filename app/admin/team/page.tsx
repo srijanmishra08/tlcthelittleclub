@@ -3,7 +3,7 @@ import { listStaff } from '../../../lib/bookings.ts';
 import { CITIES } from '../../../lib/rules.ts';
 import { db, requireUser } from '../../../lib/server.ts';
 import { ErrorNote, TeamNav } from '../../ui/parts.tsx';
-import { addStaff, deleteStaff, resetPassword } from '../actions.ts';
+import { addStaff, changeStaffEmail, deleteStaff, resetPassword } from '../actions.ts';
 import Submit from '../../ui/Submit.tsx';
 
 export default async function Team({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
@@ -35,6 +35,14 @@ export default async function Team({ searchParams }: { searchParams: Promise<{ e
                 </form>
               </div>
             </div>
+            <details>
+              <summary>Change email</summary>
+              <form action={changeStaffEmail} className="row">
+                <input type="hidden" name="staffId" value={s.id} />
+                <input name="email" type="email" autoComplete="off" required placeholder="New email" aria-label={`New email for ${s.name}`} style={{ width: 'auto', flex: 1 }} />
+                <Submit>Save email</Submit>
+              </form>
+            </details>
             <details>
               <summary>Change password</summary>
               <form action={resetPassword} className="row">

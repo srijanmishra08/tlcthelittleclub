@@ -2,7 +2,7 @@ import { test, before, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb, type Db } from '../lib/db.ts';
 import * as auth from '../lib/auth.ts';
-import { createUser, login, logout, userForToken, ensureManager, setPassword } from '../lib/auth.ts';
+import { createUser, login, logout, userForToken, ensureManager, setPassword, setStaffEmail, changeOwnEmail, managerEmails } from '../lib/auth.ts';
 
 let db: Db;
 before(async () => {
@@ -183,4 +183,50 @@ test('setting a new password lets a previously deactivated caregiver sign in aga
   await assert.rejects(login(db, 'old@example.com', 'test-password-1'), /Wrong/);
   await setPassword(db, id, 'test-password-2');
   assert.ok(await login(db, 'old@example.com', 'test-password-2'));
+});
+
+const mk = (name: string, role: 'staff' | 'manager') =>
+  createUser(db, { name, email: `${name}@mail.test`, password: 'test-password-1', role });
+
+test('a manager can give a caregiver a new email, and they sign in with it', async () => {
+  await db.query('delete from login_attempts');
+  const id = await mk('rina', 'staff');
+  await setStaffEmail(db, id, '  Rina.New@Mail.Test ');
+  assert.ok(await login(db, 'rina.new@mail.test', 'test-password-1'));
+  await assert.rejects(login(db, 'rina@mail.test', 'test-password-1'), /Wrong/);
+});
+
+test('an email must be valid and not used by another account', async () => {
+  const id = await mk('tara', 'staff');
+  await mk('uma', 'staff');
+  await assert.rejects(setStaffEmail(db, id, 'nope'), /valid email/);
+  await assert.rejects(setStaffEmail(db, id, `${'x'.repeat(250)}@a.in`), /valid email/);
+  await assert.rejects(setStaffEmail(db, id, 'UMA@mail.test'), /already has an account/);
+  await setStaffEmail(db, id, 'tara@mail.test');
+});
+
+test('the caregiver form cannot change a manager’s email', async () => {
+  const id = await mk('mona', 'manager');
+  await assert.rejects(setStaffEmail(db, id, 'taken-over@mail.test'), /no longer exists/);
+});
+
+test('changing your own email needs your current password', async () => {
+  await db.query('delete from login_attempts');
+  const id = await mk('neel', 'manager');
+  await assert.rejects(changeOwnEmail(db, id, 'wrong-password', 'neel.new@mail.test'), /password is wrong/);
+  await changeOwnEmail(db, id, 'test-password-1', 'neel.new@mail.test');
+  assert.ok(await login(db, 'neel.new@mail.test', 'test-password-1'));
+});
+
+test('guessing the password through the email form is limited', async () => {
+  await db.query('delete from login_attempts');
+  const id = await mk('om', 'manager');
+  for (let i = 0; i < 5; i++) await assert.rejects(changeOwnEmail(db, id, 'nope-nope-1', 'om2@mail.test'), /wrong/);
+  await assert.rejects(changeOwnEmail(db, id, 'test-password-1', 'om2@mail.test'), /Too many/);
+});
+
+test('manager emails are listed for notifications, and follow changes', async () => {
+  const emails = await managerEmails(db);
+  assert.ok(emails.includes('neel.new@mail.test') && emails.includes('mona@mail.test'));
+  assert.ok(!emails.includes('uma@mail.test'));
 });
