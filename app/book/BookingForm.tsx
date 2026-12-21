@@ -138,6 +138,7 @@ export default function BookingForm({ minDay }: { minDay: string }) {
 
       <h2 className="bar-title">04 Terms &amp; conditions</h2>
       <div className="field">
+        <p className="muted">Please read the following terms carefully before availing TLC services.</p>
         <ol className="terms">{TERMS.map((t) => <li key={t}>{t}</li>)}</ol>
         <label className="check">
           <input type="checkbox" name="consent" />

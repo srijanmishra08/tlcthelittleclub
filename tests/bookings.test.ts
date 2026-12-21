@@ -62,7 +62,7 @@ test('keeps the client\u2019s own location, children and the terms version they 
   const { id } = await b.createBooking(db, input({ location: 'Hotel Example, hall 2' }), now);
   const row = (await b.getBooking(db, id))!;
   assert.deepEqual([row.location, row.child_names, row.terms_version], ['Hotel Example, hall 2', 'Mira', TERMS_VERSION]);
-  assert.equal(TERMS.length, 5);
+  assert.equal(TERMS.length, 7);
 });
 
 test('enquiries accept preferred times regardless of staff coverage and without two-hour notice', async () => {
