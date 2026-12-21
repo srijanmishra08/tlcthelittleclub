@@ -13,14 +13,13 @@ export async function notifyNewBooking(b: Booking, site: string, env: Env = proc
 
   const dates = b.end_day && b.end_day !== b.day ? `${fmtDay(b.day)} to ${fmtDay(b.end_day)}, daily` : fmtDay(b.day);
   const text = [
-    `New booking request #${b.id}`,
+    `New childcare enquiry #${b.id}`,
     '',
     `When: ${dates} ${fmtTime(b.start_min)} - ${fmtTime(b.end_min)}`,
     `Service: ${b.service_type === 'day' ? 'Day service' : 'Hourly'}`,
     `City: ${b.city}`,
     `Occasion: ${b.event_type}`,
     `Children: ${b.child_ages.length}`,
-    `Fee: ₹${b.total} (advance ₹${b.advance})`,
     '',
     `Open it: ${site}/admin/booking/${b.id}`,
   ].join('\n');
@@ -30,8 +29,8 @@ export async function notifyNewBooking(b: Booking, site: string, env: Env = proc
       method: 'POST',
       headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
       body: JSON.stringify({
-        from: env.NOTIFY_FROM || 'TLC Bookings <onboarding@resend.dev>',
-        to, subject: `New TLC booking request #${b.id} (${b.city}, ${fmtDay(b.day)})`, text,
+        from: env.NOTIFY_FROM || 'TLC Enquiries <onboarding@resend.dev>',
+        to, subject: `New TLC enquiry #${b.id} (${b.city}, ${fmtDay(b.day)})`, text,
       }),
       signal: AbortSignal.timeout(10_000),
     });

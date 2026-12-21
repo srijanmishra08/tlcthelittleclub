@@ -6,7 +6,7 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
   const { error } = await searchParams;
   return (
     <main className="narrow">
-      <h1>Team sign in</h1>
+      <h1>Manager sign in</h1>
       <ErrorNote message={error} />
       <form action={signIn} className="card">
         <div className="field"><label htmlFor="email">Email</label><input id="email" name="email" type="email" autoComplete="username" required /></div>

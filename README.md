@@ -1,18 +1,15 @@
 # The Little Club
 
-Landing page (`public/index.html`) plus a booking app (Next.js).
+Landing page (`public/index.html`) and childcare enquiry app (Next.js).
 
 | Page | Who |
 |---|---|
-| `/book` | Parents send a request |
-| `/booking/<token>` | Parent's private status and payment page |
-| `/staff` | Caregivers: accept requests, set hours and days off |
-| `/admin` | Manager: calendar, approvals, team |
+| `/book` | Parents submit hourly or day-service enquiries in Raipur and Delhi |
+| `/staff/login` | Manager sign in |
+| `/admin` | Managers view their city's enquiry calendar and full details |
+| `/staff/password` | Managers change their account email and password |
 
-Parents pick an occasion (list in `lib/rules.ts`) and a city (Raipur or Delhi) and type their own location. Rates per city are in `lib/rules.ts`;
-a city with no rates (Delhi, for now) cannot be booked. Caregivers belong to one city. The terms shown on `/book` are in `lib/terms.ts`.
-
-Flow: request → caregiver(s) accept → manager approves → parent pays advance by UPI → manager marks it received → confirmed.
+A submission saves the full form on the requested calendar date or date range, then opens WhatsApp with the enquiry reference and form details. The parent reviews the message and taps Send. The calendar refreshes when a new enquiry for the manager's city arrives.
 
 ## Run locally
 
@@ -25,14 +22,9 @@ Needs Node 22.18 or newer.
 Without `DATABASE_URL` or the Supabase variables an embedded database is kept in `.data/`.
 Tests: `npm test`. Types: `npm run typecheck`.
 
-## Payment QR
-
-Save it as `public/upi-qr.png`, then rebuild.
-
 ## Deploy: Vercel and Supabase
 
 `vercel.json` sets the framework to Next.js, so the Vercel project needs no preset.
-**Do not merge into `main` until the preview of this branch passes the checks in step 5.**
 
 The app reaches Supabase through its HTTP API with the project URL and the secret key, so no
 database password or certificate is needed. (A Postgres connection string still works: see the
@@ -77,13 +69,14 @@ Project → **Settings → Environment Variables**. Add each for **Preview** and
 | `SUPABASE_URL` | the project URL from step 2 | |
 | `SUPABASE_SECRET_KEY` | the `sb_secret_...` key from step 2 | yes |
 | `ADMIN_EMAIL` | first manager's email | |
-| `ADMIN_PASSWORD` | first manager's password, at least 8 characters | yes |
+| `ADMIN_PASSWORD` | first Raipur manager's password, at least 8 characters | yes |
+| `DELHI_MANAGER_EMAIL` | optional initial Delhi manager email | |
+| `DELHI_MANAGER_PASSWORD` | optional initial Delhi manager password | yes |
 
 Tick **Sensitive** for the secret key and the password, so that nobody can read them back.
 Do not also set `DATABASE_URL` or `POSTGRES_URL`: either one takes precedence over the key.
 
-The two `ADMIN_` values create the first manager only while no manager exists; changing them later
-does not change that account (change the password under **Password** after signing in). A separate Supabase project for Preview keeps test bookings out of the
+The `ADMIN_` values create the first Raipur manager while that city has none. The `DELHI_MANAGER_` values do the same for Delhi. Changing these variables later does not change existing accounts (use **Account** after signing in). A separate Supabase project for Preview keeps test bookings out of the
 real data; with one shared database, whatever you do on a preview is live data.
 
 Variables apply to new deployments only, so redeploy after adding or changing them.
@@ -115,8 +108,7 @@ Open `https://<preview-url>/api/health` (sign in to Vercel first if the preview 
 A healthy check can still come with `First manager not created:` in the logs: `ADMIN_PASSWORD`
 must have 8 to 200 characters, and `ADMIN_EMAIL` must not belong to a caregiver.
 
-Then confirm `/` shows the landing page, `/book` loads and offers times once a caregiver has hours,
-you can sign in at `/staff/login`, and one test booking goes through: request, accept, approve, mark paid.
+Then confirm `/` displays the enquiry links, `/book` offers dates and times for both cities, and submitting a test enquiry saves it on the correct calendar before opening WhatsApp. Sign in at `/staff/login` with both city managers and verify each sees their own city.
 
 ### Alternative: a Postgres connection string
 
@@ -145,7 +137,6 @@ connection that timed out: check host and port).
   itself, nor with parallel requests. The preview check is the first real test.
 - Publish a privacy policy: the form collects details about children.
 
-Not built yet: email, ID upload, online payment, WhatsApp/Instagram auto-reply,
-automatic expiry of unanswered requests, forgotten-password reset.
+Not built yet: WhatsApp/Instagram auto-reply and forgotten-password reset. Optional manager email notifications are configured with `RESEND_API_KEY`, `NOTIFY_EMAIL`, and `NOTIFY_FROM`.
 
 Sign-in and booking limits by IP address apply on Vercel only; elsewhere the address cannot be trusted.

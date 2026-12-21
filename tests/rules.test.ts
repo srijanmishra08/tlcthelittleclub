@@ -56,10 +56,10 @@ test('a city without announced rates is never charged another city’s price', (
   assert.throws(() => priceFor('Delhi', 60, 1), /Delhi/);
 });
 
-test('a Delhi request is turned away until Delhi rates exist', () => {
+test('Delhi enquiries accept the same full form as Raipur', () => {
   const r = parseBookingInput({ ...good, city: 'Delhi' });
-  assert.equal(r.ok, false);
-  if (!r.ok) assert.match(r.errors.city, /open soon/);
+  assert.ok(r.ok);
+  assert.equal(r.value.city, 'Delhi');
 });
 
 test('advance is half the fee rounded up', () => {

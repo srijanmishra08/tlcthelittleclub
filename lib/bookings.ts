@@ -3,7 +3,7 @@ import type { Db } from './db.ts';
 import { UserError } from './errors.ts';
 import { hashIp } from './ip.ts';
 import {
-  CHILDREN_PER_STAFF, SLOT_STEP, advanceFor, dayPriceFor, daysBetween, isCity, noticeOk, priceFor, staffNeeded, weekdayOf, isDay,
+  CHILDREN_PER_STAFF, SLOT_STEP, isCity, noticeOk, staffNeeded, weekdayOf, isDay,
   type BookingInput, type City,
   fmtDay,
 } from './rules.ts';
@@ -23,7 +23,9 @@ export type Booking = {
 /** Statuses that keep a caregiver's time reserved and a request open. */
 const LIVE_STATUSES = ['requested', 'staff_accepted', 'manager_accepted', 'confirmed'];
 const LIVE = `(${LIVE_STATUSES.map((s) => `'${s}'`).join(',')})`;
-const MAX_OPEN_PER_PHONE = 3;
+// The existing database function accepts a phone cap. Enquiries have no approval state
+// to clear, so only the hourly connection rate limit applies to new submissions.
+const NO_OPEN_ENQUIRY_LIMIT = 2_147_483_647;
 const MAX_REQUESTS_PER_IP_PER_HOUR = 5;
 
 const SELECT_BOOKING = `
@@ -91,20 +93,11 @@ export async function availableSlots(db: Db, q: { city: City; day: string; durat
 export async function createBooking(
   db: Db, input: BookingInput, now: Now, ip = '',
 ): Promise<{ id: number; token: string }> {
-  if (!noticeOk(input.day, input.start, now)) {
-    throw new UserError('Bookings need at least 2 hours’ notice and can be made up to 60 days ahead.');
+  if (input.day < now.day || (input.day === now.day && input.start < now.min)) {
+    throw new UserError('Choose a future service date and time.');
   }
   const end = input.start + input.duration;
-  const children = input.childAges.length;
-  const byDay = input.serviceType === 'day';
-  if (end > 1440 || (await freeStaff(db, input.city, input.day, input.start, end, input.endDay)).length < staffNeeded(children)) {
-    throw new UserError(byDay
-      ? 'No caregiver is free for those hours on every one of those days. Try other dates or hours.'
-      : 'That time is no longer available. Please pick another.');
-  }
-  const total = byDay
-    ? dayPriceFor(input.city, daysBetween(input.day, input.endDay), children)
-    : priceFor(input.city, input.duration, children);
+  if (end > 1440) throw new UserError('Choose a time that fits within the day.');
   const token = randomBytes(24).toString('base64url');
   const client = hashIp(ip);
   await db.query(`delete from booking_requests where at <= now() - interval '1 hour'`);
@@ -112,20 +105,20 @@ export async function createBooking(
   const [{ id }] = await db.query<{ id: number }>(
     `select tlc_create_booking($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25) as id`,
     [token, input.location, input.day, input.start, end, input.childAges, input.parentName, input.phone, input.email,
-      input.emergencyName, input.emergencyPhone, input.address, input.notes, total, advanceFor(total),
+      input.emergencyName, input.emergencyPhone, input.address, input.notes, 0, 0,
       input.childNames, TERMS_VERSION, input.city, input.eventType,
-      client, now.day, MAX_OPEN_PER_PHONE, MAX_REQUESTS_PER_IP_PER_HOUR, input.endDay, input.serviceType]);
+      client, now.day, NO_OPEN_ENQUIRY_LIMIT, MAX_REQUESTS_PER_IP_PER_HOUR, input.endDay, input.serviceType]);
   return { id, token };
 }
 
-export const getBooking = async (db: Db, id: number) =>
-  (await db.query<Booking>(`${SELECT_BOOKING} where b.id = $1`, [id]))[0] ?? null;
+export const getBooking = async (db: Db, id: number, city?: City) =>
+  (await db.query<Booking>(`${SELECT_BOOKING} where b.id = $1${city ? ' and b.city = $2' : ''}`, city ? [id, city] : [id]))[0] ?? null;
 
 export const getByToken = async (db: Db, token: string) =>
   (await db.query<Booking>(`${SELECT_BOOKING} where b.token = $1`, [token]))[0] ?? null;
 
-export const bookingsBetween = (db: Db, from: string, to: string) =>
-  db.query<Booking>(`${SELECT_BOOKING} where b.day <= $2 and coalesce(b.end_day, b.day) >= $1 order by b.day, b.start_min`, [from, to]);
+export const bookingsBetween = (db: Db, from: string, to: string, city?: City) =>
+  db.query<Booking>(`${SELECT_BOOKING} where b.day <= $2 and coalesce(b.end_day, b.day) >= $1${city ? ' and b.city = $3' : ''} order by b.day, b.start_min, b.id`, city ? [from, to, city] : [from, to]);
 
 export const bookingsWithStatus = (db: Db, statuses: string[]) =>
   db.query<Booking>(`${SELECT_BOOKING} where b.status = any($1) order by b.day, b.start_min`, [statuses]);
@@ -223,7 +216,9 @@ export async function setStaffCity(db: Db, staffId: number, city: City, now: Now
 }
 
 /** Goes up with every change to any booking (each one writes an event), so dashboards know when to reload. */
-export async function latestChange(db: Db): Promise<number> {
-  const [{ v }] = await db.query<{ v: number }>('select coalesce(max(id), 0)::int as v from booking_events');
+export async function latestChange(db: Db, city?: City): Promise<number> {
+  const [{ v }] = await db.query<{ v: number }>(city
+    ? 'select coalesce(max(e.id), 0)::int as v from booking_events e join bookings b on b.id = e.booking_id where b.city = $1'
+    : 'select coalesce(max(id), 0)::int as v from booking_events', city ? [city] : []);
   return v;
 }

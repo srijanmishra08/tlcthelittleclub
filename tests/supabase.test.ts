@@ -86,7 +86,7 @@ test('a booking goes from request to confirmed, and a login makes a session', as
   await b.markPaid(db, id, manager);
 
   const row = (await b.getByToken(db, token))!;
-  assert.deepEqual([row.status, row.child_ages, row.assigned, row.total, row.advance], ['confirmed', [3, 5], 1, 1798, 899]);
+  assert.deepEqual([row.status, row.child_ages, row.assigned, row.total, row.advance], ['confirmed', [3, 5], 1, 0, 0]);
   assert.equal(typeof row.created_at, 'string');
   assert.ok(Math.abs(new Date(row.created_at).getTime() - Date.now()) < 60_000);
   assert.deepEqual((await b.bookingsWithStatus(db, ['confirmed', 'completed'])).map((x) => x.id), [id]);

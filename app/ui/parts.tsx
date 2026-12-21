@@ -1,13 +1,11 @@
 import Link from 'next/link';
-import { STATUS_LABEL, fmtDay, fmtTime, staffNeeded } from '../../lib/rules.ts';
+import { fmtDay, fmtTime } from '../../lib/rules.ts';
 import type { Booking } from '../../lib/bookings.ts';
 import type { User } from '../../lib/auth.ts';
 import { signOut } from '../staff/actions.ts';
 import AutoRefresh from './AutoRefresh.tsx';
 import Flash from './Flash.tsx';
 import Submit from './Submit.tsx';
-
-export const Tag = ({ status }: { status: string }) => <span className={`tag s-${status}`}>{STATUS_LABEL[status]}</span>;
 
 export const ErrorNote = ({ message }: { message?: string }) =>
   message ? <p className="alert" role="alert">{message}</p> : null;
@@ -23,10 +21,9 @@ export function TeamNav({ user }: { user: User }) {
   return (
     <>
     <nav className="bar">
-      <strong>TLC {user.role === 'manager' ? 'Manager' : 'Caregiver'}</strong>
-      {user.role === 'manager' && (<><Link href="/admin">Calendar</Link><Link href="/admin/team">Team</Link></>)}
-      {user.role === 'staff' && <Link href="/staff">Schedule</Link>}
-      <Link href="/staff/password">{user.role === 'manager' ? 'Account' : 'Password'}</Link>
+      <strong>TLC {user.city} Manager</strong>
+      <Link href="/admin">Calendar</Link>
+      <Link href="/staff/password">Account</Link>
       <span className="muted">{user.name}</span>
       <form action={signOut}><Submit className="ghost small">Sign out</Submit></form>
     </nav>
@@ -37,13 +34,12 @@ export function TeamNav({ user }: { user: User }) {
 }
 
 export function BookingLine({ b, children }: { b: Booking; children?: React.ReactNode }) {
-  const need = staffNeeded(b.child_ages.length);
   return (
     <div className="card row between">
       <div>
-        <strong>{when(b)}</strong> <Tag status={b.status} />
+        <strong>{b.parent_name} · {when(b)}</strong>
         <div className="muted">
-          {b.service_type === 'day' && 'Day service · '}{b.event_type} · {b.city} · {b.location && `${b.location} · `}{b.child_ages.length} child(ren), age {b.child_ages.join(', ')} · caregivers {b.assigned}/{need}
+          {b.service_type === 'day' && 'Day service · '}{b.event_type} · {b.city} · {b.location && `${b.location} · `}{b.child_ages.length} child(ren), age {b.child_ages.join(', ')}
         </div>
       </div>
       <div className="row">{children}</div>

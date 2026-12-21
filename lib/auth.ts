@@ -17,7 +17,7 @@ const MAX_PASSWORD = 200;
 const NO_ACCOUNT = `${'0'.repeat(32)}:${'0'.repeat(128)}`;
 
 export type Role = 'staff' | 'manager';
-export type User = { id: number; name: string; email: string; role: Role };
+export type User = { id: number; name: string; email: string; role: Role; city: City };
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 const cleanEmail = (email: string) => email.trim().toLowerCase();
@@ -132,8 +132,8 @@ export async function changeOwnEmail(db: Db, userId: number, current: string, ne
   await writeEmail(db, userId, email, 'manager');
 }
 
-export const managerEmails = async (db: Db) =>
-  (await db.query<{ email: string }>(`select email from users where role = 'manager' and active order by id`)).map((r) => r.email);
+export const managerEmails = async (db: Db, city?: City) =>
+  (await db.query<{ email: string }>(`select email from users where role = 'manager' and active${city ? ' and city = $1' : ''} order by id`, city ? [city] : [])).map((r) => r.email);
 
 /** Someone changing their own password. The session `token` stays; every other one ends. */
 export async function changePassword(db: Db, userId: number, current: string, next: string, token: string): Promise<void> {
@@ -153,7 +153,7 @@ export async function changePassword(db: Db, userId: number, current: string, ne
 
 export async function userForToken(db: Db, token: string): Promise<User | null> {
   const [user] = await db.query<User>(
-    `select u.id, u.name, u.email, u.role from sessions s join users u on u.id = s.user_id
+    `select u.id, u.name, u.email, u.role, u.city from sessions s join users u on u.id = s.user_id
      where s.token_hash = $1 and s.expires_at > now() and u.active`, [sha256(token)]);
   return user ?? null;
 }
@@ -166,11 +166,12 @@ export async function logout(db: Db, token: string): Promise<void> {
  * Creates the first manager account from configuration; does nothing once any manager exists.
  * A setting that cannot be used is logged, not thrown: this runs before every page.
  */
-export async function ensureManager(db: Db, c: { email: string; password: string; name?: string }): Promise<void> {
-  const existing = await db.query(`select 1 from users where role = 'manager' limit 1`);
+export async function ensureManager(db: Db, c: { email: string; password: string; name?: string; city?: City }): Promise<void> {
+  const city = c.city ?? 'Raipur';
+  const existing = await db.query(`select 1 from users where role = 'manager' and city = $1 limit 1`, [city]);
   if (existing.length) return;
   try {
-    await createUser(db, { name: c.name ?? 'Manager', email: c.email, password: c.password, role: 'manager' });
+    await createUser(db, { name: c.name ?? 'Manager', email: c.email, password: c.password, role: 'manager', city });
   } catch (error) {
     // Also what the loser of two simultaneous first starts gets. These messages repeat no values.
     if (!(error instanceof UserError)) throw error;

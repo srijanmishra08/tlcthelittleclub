@@ -230,3 +230,16 @@ test('manager emails are listed for notifications, and follow changes', async ()
   assert.ok(emails.includes('neel.new@mail.test') && emails.includes('mona@mail.test'));
   assert.ok(!emails.includes('uma@mail.test'));
 });
+
+test('Delhi and Raipur managers can sign in with distinct city scopes', async () => {
+  const local = await openDb();
+  try {
+    await ensureManager(local, { email: 'raipur@example.com', password: 'test-password-1' });
+    await ensureManager(local, { email: 'delhi@example.com', password: 'test-password-2', city: 'Delhi' });
+    await ensureManager(local, { email: 'duplicate@example.com', password: 'test-password-3', city: 'Delhi' });
+    const token = await login(local, 'delhi@example.com', 'test-password-2');
+    assert.equal((await userForToken(local, token))?.city, 'Delhi');
+    assert.deepEqual(await managerEmails(local, 'Raipur'), ['raipur@example.com']);
+    assert.deepEqual(await managerEmails(local, 'Delhi'), ['delhi@example.com']);
+  } finally { await local.close(); }
+});

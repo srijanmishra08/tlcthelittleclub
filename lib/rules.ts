@@ -129,7 +129,6 @@ export function parseBookingInput(raw: Record<string, unknown>): ParseResult {
 
   const city = text('city');
   if (!isCity(city)) errors.city = 'Choose your city.';
-  else if (!hasPricing(city)) errors.city = `${city} bookings open soon. Please message us on WhatsApp.`;
 
   const location = text('location', 300);
   if (!location) errors.location = 'Tell us where you need us.';
@@ -162,6 +161,8 @@ export function parseBookingInput(raw: Record<string, unknown>): ParseResult {
     errors.duration = 'Choose how many hours.';
   }
 
+  if (start + duration > 1440) errors.start = 'Choose a start time that fits within the day.';
+
   const childAges = text('childAges').split(/[,\s]+|and/).filter(Boolean).map(Number);
   if (!childAges.length || childAges.length > MAX_CHILDREN
     || childAges.some((a) => !Number.isInteger(a) || a < AGE_MIN || a > AGE_MAX)) {
@@ -183,7 +184,7 @@ export function parseBookingInput(raw: Record<string, unknown>): ParseResult {
 
   const address = text('address', 300);
   const notes = text('notes', 1000);
-  if (!text('consent')) errors.consent = 'Please accept the terms and give consent to book.';
+  if (!text('consent')) errors.consent = 'Please accept the terms and give consent to send your enquiry.';
 
   if (Object.keys(errors).length) return { ok: false, errors };
   return {

@@ -26,7 +26,7 @@ test('emails the manager through Resend with the booking and a link to it', asyn
   assert.match(m.body.subject, /#7/);
   assert.match(m.body.text, /https:\/\/tlc\.example\/admin\/booking\/7/);
   assert.match(m.body.text, /Raipur/);
-  assert.match(m.body.text, /₹16200/);
+  assert.doesNotMatch(m.body.text, /₹|advance|fee/i);
 });
 
 test('keeps names, phone numbers and health notes out of the email', async () => {

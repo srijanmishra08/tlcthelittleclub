@@ -4,7 +4,7 @@ import { changeMyEmail, changeOwnPassword } from '../actions.ts';
 import Submit from '../../ui/Submit.tsx';
 
 export default async function Password({ searchParams }: { searchParams: Promise<{ error?: string; done?: string }> }) {
-  const user = await requireUser();
+  const user = await requireUser('manager');
   const { error, done } = await searchParams;
   const field = (name: string, label: string, props: React.InputHTMLAttributes<HTMLInputElement>) => (
     <div className="field">
@@ -22,7 +22,7 @@ export default async function Password({ searchParams }: { searchParams: Promise
           <>
             <h1>Change email</h1>
             <form action={changeMyEmail} className="card">
-              <p className="muted">You sign in with <strong>{user.email}</strong>. Booking notifications go there too.</p>
+              <p className="muted">You sign in with <strong>{user.email}</strong>. Enquiry notifications go there too.</p>
               <div className="field">
                 <label htmlFor="email">New email</label>
                 <input id="email" name="email" type="email" autoComplete="off" required />

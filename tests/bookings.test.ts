@@ -48,13 +48,13 @@ test('a day off removes that caregiver', async () => {
   assert.deepEqual(await b.availableSlots(db, { city: 'Raipur', day: DAY, duration: 60, children: 3 }, now), []);
 });
 
-test('a new request is priced on the server and waits for staff', async () => {
+test('a new enquiry is saved immediately without pricing or assignments', async () => {
   const { id, token } = await b.createBooking(db, input({ childAges: [3, 5] }), now);
   const row = (await b.getByToken(db, token))!;
   assert.equal(row.id, id);
   assert.equal(row.status, 'requested');
-  assert.equal(row.total, 1798);
-  assert.equal(row.advance, 899);
+  assert.equal(row.total, 0);
+  assert.equal(row.advance, 0);
   assert.ok(token.length >= 32);
 });
 
@@ -65,14 +65,15 @@ test('keeps the client\u2019s own location, children and the terms version they 
   assert.equal(TERMS.length, 5);
 });
 
-test('refuses a slot nobody can cover or too little notice', async () => {
-  await assert.rejects(b.createBooking(db, input({ start: 10 * 60 }), now), /no longer available/);
-  await assert.rejects(b.createBooking(db, input({ day: now.day, start: 11 * 60 }), now), /notice/);
+test('enquiries accept preferred times regardless of staff coverage and without two-hour notice', async () => {
+  assert.ok(await b.createBooking(db, input({ start: 10 * 60 }), now));
+  assert.ok(await b.createBooking(db, input({ day: now.day, start: 11 * 60 }), now));
+  await assert.rejects(b.createBooking(db, input({ day: now.day, start: 570 }), now), /future/);
 });
 
-test('refuses a fourth open request from the same phone', async () => {
-  for (let i = 0; i < 3; i++) await b.createBooking(db, input(), now);
-  await assert.rejects(b.createBooking(db, input(), now), /open requests/);
+test('a fourth enquiry from the same phone is accepted', async () => {
+  for (let i = 0; i < 4; i++) await b.createBooking(db, input(), now);
+  assert.equal((await b.bookingsBetween(db, DAY, DAY, 'Raipur')).length, 4);
 });
 
 test('flow: staff accepts, manager approves, payment confirms, then completed', async () => {
@@ -214,8 +215,8 @@ test('open requests for days that have passed do not count against a phone', asy
   await b.createBooking(db, input(), now);
 });
 
-test('parallel requests from one phone cannot pass the limit of three', async () => {
-  assert.equal(await settled(Array.from({ length: 7 }, () => b.createBooking(db, input(), now))), 3);
+test('parallel enquiries from one phone are all stored', async () => {
+  assert.equal(await settled(Array.from({ length: 7 }, () => b.createBooking(db, input(), now))), 7);
 });
 
 test('one address gets a few requests an hour, whatever phone it types', async () => {
@@ -353,26 +354,26 @@ const everyDay = (id: number) => b.setWeekly(db, id, [0, 1, 2, 3, 4, 5, 6].map((
 const week = (over: Partial<BookingInput> = {}) =>
   input({ serviceType: 'day', day: DAY, endDay: '2026-12-04', start: 600, duration: 480, ...over });
 
-test('day service is priced per day and keeps its dates', async () => {
+test('day enquiries have no price and keep their date range', async () => {
   await everyDay(asha);
   const { id } = await b.createBooking(db, week(), now);
   const row = (await b.getBooking(db, id))!;
   assert.deepEqual([row.service_type, row.day, row.end_day, row.start_min, row.end_min], ['day', DAY, '2026-12-04', 600, 1080]);
-  assert.equal(row.total, 8100);
-  assert.equal(row.advance, 4050);
+  assert.equal(row.total, 0);
+  assert.equal(row.advance, 0);
 });
 
-test('a caregiver must be free on every date of a day booking', async () => {
+test('day enquiries can be saved even if no caregiver is free', async () => {
   await everyDay(asha);
   assert.deepEqual((await b.freeStaff(db, 'Raipur', DAY, 600, 1080, '2026-12-04')).map((s) => s.id), [asha]);
   await b.addTimeOff(db, asha, '2026-12-03');
   assert.deepEqual(await b.freeStaff(db, 'Raipur', DAY, 600, 1080, '2026-12-04'), []);
-  await assert.rejects(b.createBooking(db, week(), now), /every one of those days/);
+  assert.ok(await b.createBooking(db, week(), now));
 });
 
-test('weekly hours that miss one date rule the caregiver out', async () => {
+test('day enquiries are accepted even if caregiver hours miss a date', async () => {
   // bina only works Wednesdays, so cannot cover Wednesday to Thursday
-  await assert.rejects(b.createBooking(db, week({ endDay: '2026-12-03', start: 1020, duration: 120 }), now), /every one of those days/);
+  assert.ok(await b.createBooking(db, week({ endDay: '2026-12-03', start: 1020, duration: 120 }), now));
 });
 
 test('a day booking blocks the same hours on each of its dates only', async () => {
@@ -414,4 +415,18 @@ test('the change marker moves whenever a booking changes', async () => {
   assert.equal(await b.latestChange(db), created);
   await b.acceptBooking(db, id, asha);
   assert.ok((await b.latestChange(db)) > created);
+});
+
+test('Delhi hourly and multi-day enquiries are immediately visible only in their city calendar', async () => {
+  const raipur = await b.createBooking(db, input(), now);
+  const delhi = await b.createBooking(db, week({ city: 'Delhi' }), now);
+  assert.equal(await b.getBooking(db, delhi.id, 'Raipur'), null);
+  assert.equal(await b.getBooking(db, raipur.id, 'Delhi'), null);
+  assert.equal((await b.getBooking(db, delhi.id, 'Delhi'))?.id, delhi.id);
+  assert.deepEqual((await b.bookingsBetween(db, DAY, DAY, 'Raipur')).map(x => x.id), [raipur.id]);
+  assert.deepEqual((await b.bookingsBetween(db, '2026-12-03', '2026-12-03', 'Delhi')).map(x => x.id), [delhi.id]);
+  const raipurChange = await b.latestChange(db, 'Raipur');
+  await b.createBooking(db, input({ city: 'Delhi' }), now);
+  assert.equal(await b.latestChange(db, 'Raipur'), raipurChange);
+  assert.ok(await b.latestChange(db, 'Delhi') > raipurChange);
 });

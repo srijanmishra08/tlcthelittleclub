@@ -23,6 +23,10 @@ async function start(): Promise<Db> {
   const database = await open();
   const { ADMIN_EMAIL, ADMIN_PASSWORD } = process.env;
   if (ADMIN_EMAIL && ADMIN_PASSWORD) await ensureManager(database, { email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
+  const { DELHI_MANAGER_EMAIL, DELHI_MANAGER_PASSWORD } = process.env;
+  if (DELHI_MANAGER_EMAIL && DELHI_MANAGER_PASSWORD) await ensureManager(database, {
+    email: DELHI_MANAGER_EMAIL, password: DELHI_MANAGER_PASSWORD, name: 'Delhi Manager', city: 'Delhi',
+  });
   return database;
 }
 
@@ -59,7 +63,7 @@ export async function currentUser(): Promise<User | null> {
 export async function requireUser(role?: Role): Promise<User> {
   const user = await currentUser();
   if (!user) redirect('/staff/login');
-  if (role && user.role !== role) redirect(user.role === 'manager' ? '/admin' : '/staff');
+  if (role && user.role !== role) redirect(user.role === 'manager' ? '/admin' : '/staff/login');
   return user;
 }
 
